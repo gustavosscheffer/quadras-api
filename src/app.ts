@@ -10,6 +10,10 @@ import {
 import type { Db } from './db/client.ts'
 import type { SendEmail } from './email.ts'
 import { AppError } from './errors.ts'
+import {
+  accessInvitationRoutes,
+  arenaAccessInvitationRoutes,
+} from './modules/access-invitations/routes.ts'
 import { adminRoutes } from './modules/admin/routes.ts'
 import { arenaRoutes } from './modules/arenas/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
@@ -17,15 +21,22 @@ import { blockRoutes } from './modules/blocks/routes.ts'
 import { bookingRoutes } from './modules/bookings/routes.ts'
 import { cancellationPolicyRoutes } from './modules/cancellation-policy/routes.ts'
 import { cancellationRoutes } from './modules/cancellations/routes.ts'
+import { classGroupRoutes } from './modules/class-groups/routes.ts'
+import { classSessionRoutes } from './modules/class-sessions/routes.ts'
 import { courtRoutes } from './modules/courts/routes.ts'
 import { freeSlotRoutes } from './modules/free-slots/routes.ts'
 import { healthRoutes } from './modules/health/routes.ts'
+import { learningRoutes } from './modules/learning/routes.ts'
 import { memberRoutes } from './modules/members/routes.ts'
 import { myBookingRoutes } from './modules/my-bookings/routes.ts'
 import { notificationRoutes } from './modules/notifications/routes.ts'
 import { openingHoursRoutes } from './modules/opening-hours/routes.ts'
 import { priceRoutes } from './modules/prices/routes.ts'
 import { recurringBookingRoutes } from './modules/recurring-bookings/routes.ts'
+import { sportRoutes } from './modules/sports/routes.ts'
+import { studentRoutes } from './modules/students/routes.ts'
+import { teacherRoutes } from './modules/teachers/routes.ts'
+import { teachingRoutes } from './modules/teaching/routes.ts'
 
 type Options = {
   db: Db
@@ -80,9 +91,21 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy, cronSecret
   await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
   await app.register(notificationRoutes, { db, sendEmail, cronSecret, prefix: '/notifications' })
   await app.register(myBookingRoutes, { db, prefix: '/bookings' })
+  await app.register(sportRoutes, { db, prefix: '/sports' })
+  await app.register(teachingRoutes, { db, prefix: '/teaching' })
+  await app.register(learningRoutes, { db, prefix: '/learning' })
+  await app.register(accessInvitationRoutes, { db, prefix: '/access-invitations' })
   await app.register(adminRoutes, { db, prefix: '/admin' })
   await app.register(arenaRoutes, { db, prefix: '/arenas' })
+  await app.register(arenaAccessInvitationRoutes, {
+    db,
+    prefix: '/arenas/:arenaId/access-invitations',
+  })
   await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })
+  await app.register(teacherRoutes, { db, prefix: '/arenas/:arenaId/teachers' })
+  await app.register(studentRoutes, { db, prefix: '/arenas/:arenaId/students' })
+  await app.register(classGroupRoutes, { db, prefix: '/arenas/:arenaId/class-groups' })
+  await app.register(classSessionRoutes, { db, prefix: '/arenas/:arenaId/class-sessions' })
   await app.register(openingHoursRoutes, { db, prefix: '/arenas/:arenaId/opening-hours' })
   await app.register(cancellationPolicyRoutes, {
     db,

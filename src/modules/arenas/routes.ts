@@ -1,4 +1,4 @@
-import { and, asc, eq, type SQLWrapper, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
@@ -6,6 +6,7 @@ import { arenaNotFound, assertRole, authenticate, bearerAuth } from '../../auth.
 import { cpfOrCnpj, phone, state } from '../../contact.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
+import { plain } from '../../db/plain.ts'
 import { arenaMembers, arenaStatus, arenas } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { hitRateLimit } from '../../rate-limit.ts'
@@ -199,11 +200,6 @@ export async function arenaRoutes(instance: FastifyInstance, { db }: { db: Db })
       return updateRegistration(db, arenaId, request.body)
     },
   )
-}
-
-/** Texto sem acento e em minúsculas, para "sao paulo" encontrar "São Paulo". */
-function plain(text: SQLWrapper | string) {
-  return sql`lower(regexp_replace(normalize(${text}::text, NFD), '[\\u0300-\\u036f]', '', 'g'))`
 }
 
 type Registration = z.infer<typeof registrationSchema>

@@ -1,10 +1,9 @@
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
 import { assertRole, authenticate, bearerAuth, type Role } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
-import { violatesConstraint } from '../../db/errors.ts'
 import { arenaMembers, arenas, memberRole, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 
@@ -19,10 +18,6 @@ const memberSchema = z.object({
   email: z.string(),
   role,
 })
-const addMemberSchema = z.object({
-  email: z.string().trim().toLowerCase().pipe(z.email()),
-  role,
-})
 
 export async function memberRoutes(instance: FastifyInstance, { db }: { db: Db }) {
   const app = instance.withTypeProvider<ZodTypeProvider>()
@@ -33,6 +28,7 @@ export async function memberRoutes(instance: FastifyInstance, { db }: { db: Db }
       schema: {
         tags: ['Equipe'],
         summary: 'Lista a equipe da arena (dono e gerente)',
+        description: 'Para pôr alguém na equipe, convide em `/arenas/:arenaId/access-invitations`.',
         security: bearerAuth,
         params: arenaParamsSchema,
         response: { 200: z.array(memberSchema) },
@@ -54,45 +50,6 @@ export async function memberRoutes(instance: FastifyInstance, { db }: { db: Db }
         .innerJoin(users, eq(users.id, arenaMembers.userId))
         .where(eq(arenaMembers.arenaId, arenaId))
         .orderBy(asc(users.name), asc(users.id))
-    },
-  )
-
-  app.post(
-    '/',
-    {
-      schema: {
-        tags: ['Equipe'],
-        summary: 'Põe na equipe alguém que já tem conta (dono)',
-        security: bearerAuth,
-        params: arenaParamsSchema,
-        body: addMemberSchema,
-        response: { 201: memberSchema },
-      },
-    },
-    async (request, reply) => {
-      const { arenaId } = request.params
-      const { email, role } = request.body
-      const user = await authenticate(db, request)
-      await assertRole(db, arenaId, user.id, ['owner'])
-
-      // Sem a confirmação, o papel iria para quem cadastrou o e-mail de outra pessoa.
-      const [person] = await db
-        .select({ userId: users.id, name: users.name, email: users.email })
-        .from(users)
-        .where(and(eq(sql`lower(${users.email})`, email), isNotNull(users.emailVerifiedAt)))
-      if (!person) {
-        throw new AppError(422, 'USER_NOT_FOUND', 'Não existe conta confirmada com esse e-mail.')
-      }
-
-      try {
-        await db.insert(arenaMembers).values({ arenaId, userId: person.userId, role })
-      } catch (error) {
-        if (violatesConstraint(error, 'arena_members_pkey')) {
-          throw new AppError(409, 'ALREADY_MEMBER', 'Essa pessoa já faz parte da equipe.')
-        }
-        throw error
-      }
-      return reply.status(201).send({ ...person, role })
     },
   )
 

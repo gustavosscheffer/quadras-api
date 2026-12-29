@@ -4,6 +4,7 @@
 import {
   bigint,
   boolean,
+  date,
   integer,
   pgEnum,
   pgTable,
@@ -24,11 +25,18 @@ export const users = pgTable('users', {
   passwordHash: text('password_hash').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   phone: text(),
+  birthDate: date('birth_date'),
   platformAdmin: boolean('platform_admin').notNull().default(false),
   bookingReminders: boolean('booking_reminders').notNull().default(true),
+  /** Preenchido, a linha só guarda o histórico: não tem mais dados pessoais nem acesso. */
+  deletedAt: timestamp('deleted_at', { withTimezone: true }),
 })
 
-export const emailCodePurpose = pgEnum('email_code_purpose', ['verify_email', 'reset_password'])
+export const emailCodePurpose = pgEnum('email_code_purpose', [
+  'verify_email',
+  'reset_password',
+  'change_email',
+])
 
 export const emailCodes = pgTable(
   'email_codes',
@@ -38,6 +46,7 @@ export const emailCodes = pgTable(
     codeHash: text('code_hash').notNull(),
     attempts: smallint().notNull().default(0),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    newEmail: text('new_email'),
   },
   (t) => [primaryKey({ columns: [t.userId, t.purpose] })],
 )
@@ -112,6 +121,70 @@ export const courtSports = pgTable(
   (t) => [primaryKey({ columns: [t.courtId, t.sportId] })],
 )
 
+/** Um cadastro por pessoa, que vale em todas as arenas em que ela dá aula. */
+export const teachers = pgTable('teachers', {
+  id: id(),
+  userId: bigint('user_id', { mode: 'number' }).notNull(),
+  bio: text(),
+})
+
+export const arenaTeachers = pgTable(
+  'arena_teachers',
+  {
+    arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+    teacherId: bigint('teacher_id', { mode: 'number' }).notNull(),
+    active: boolean().notNull().default(true),
+  },
+  (t) => [primaryKey({ columns: [t.arenaId, t.teacherId] })],
+)
+
+export const students = pgTable('students', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  userId: bigint('user_id', { mode: 'number' }),
+  name: text().notNull(),
+  phone: text(),
+  acceptsInvites: boolean('accepts_invites').notNull().default(true),
+  active: boolean().notNull().default(true),
+})
+
+export const accessRole = pgEnum('access_role', [...memberRole.enumValues, 'teacher', 'student'])
+
+/** Convites abertos para entrar em uma arena. Respondido ou retirado, a linha some. */
+export const accessInvitations = pgTable('access_invitations', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  userId: bigint('user_id', { mode: 'number' }).notNull(),
+  role: accessRole().notNull(),
+  studentId: bigint('student_id', { mode: 'number' }),
+  invitedBy: bigint('invited_by', { mode: 'number' }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
+export const studentLevels = pgTable(
+  'student_levels',
+  {
+    studentId: bigint('student_id', { mode: 'number' }).notNull(),
+    sportId: smallint('sport_id').notNull(),
+    level: smallint().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.studentId, t.sportId] })],
+)
+
+export const teacherStudents = pgTable(
+  'teacher_students',
+  {
+    arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+    teacherId: bigint('teacher_id', { mode: 'number' }).notNull(),
+    studentId: bigint('student_id', { mode: 'number' }).notNull(),
+    notes: text(),
+    since: date().notNull(),
+    endedAt: date('ended_at'),
+  },
+  (t) => [primaryKey({ columns: [t.teacherId, t.studentId] })],
+)
+
 export const openingHours = pgTable('opening_hours', {
   id: id(),
   arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
@@ -154,6 +227,72 @@ export const bookings = pgTable('bookings', {
   title: text(),
 })
 
+/** Uma turma tem um dia da semana. As aulas de cada data ficam em `class_sessions`. */
+export const classGroups = pgTable('class_groups', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  teacherId: bigint('teacher_id', { mode: 'number' }).notNull(),
+  courtId: bigint('court_id', { mode: 'number' }).notNull(),
+  sportId: smallint('sport_id').notNull(),
+  name: text().notNull(),
+  minLevel: smallint('min_level').notNull(),
+  maxLevel: smallint('max_level').notNull(),
+  capacity: smallint().notNull(),
+  weekday: smallint().notNull(),
+  startsAt: time('starts_at').notNull(),
+  durationMinutes: smallint('duration_minutes').notNull().default(60),
+  active: boolean().notNull().default(true),
+})
+
+export const enrollmentPlan = pgEnum('enrollment_plan', ['monthly', 'package', 'single'])
+export const enrollmentStatus = pgEnum('enrollment_status', ['active', 'paused', 'ended'])
+
+export const enrollments = pgTable('enrollments', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  classGroupId: bigint('class_group_id', { mode: 'number' }).notNull(),
+  studentId: bigint('student_id', { mode: 'number' }).notNull(),
+  plan: enrollmentPlan().notNull(),
+  status: enrollmentStatus().notNull().default('active'),
+  startedOn: date('started_on').notNull(),
+  endedOn: date('ended_on'),
+})
+
+export const sessionStatus = pgEnum('session_status', ['scheduled', 'done', 'canceled'])
+
+/** A aula de uma data. `sessions` são os logins. */
+export const classSessions = pgTable('class_sessions', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  classGroupId: bigint('class_group_id', { mode: 'number' }).notNull(),
+  teacherId: bigint('teacher_id', { mode: 'number' }).notNull(),
+  bookingId: bigint('booking_id', { mode: 'number' }).notNull(),
+  period: period().notNull(),
+  capacity: smallint().notNull(),
+  status: sessionStatus().notNull().default('scheduled'),
+})
+
+export const attendanceOrigin = pgEnum('attendance_origin', ['enrollment', 'makeup', 'invitation'])
+export const attendanceStatus = pgEnum('attendance_status', [
+  'expected',
+  'present',
+  'absent',
+  'canceled',
+])
+
+export const attendances = pgTable(
+  'attendances',
+  {
+    arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+    sessionId: bigint('session_id', { mode: 'number' }).notNull(),
+    studentId: bigint('student_id', { mode: 'number' }).notNull(),
+    origin: attendanceOrigin().notNull(),
+    status: attendanceStatus().notNull().default('expected'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.studentId] })],
+)
+
 export const recurringBookings = pgTable('recurring_bookings', {
   id: id(),
   arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
@@ -175,6 +314,10 @@ export const notificationKind = pgEnum('notification_kind', [
   'arena_rejected',
   'arena_suspended',
   'arena_reactivated',
+  'class_canceled',
+  'class_group_ended',
+  'access_invitation',
+  'access_invitation_answered',
 ])
 
 export const notifications = pgTable('notifications', {

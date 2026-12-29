@@ -181,7 +181,7 @@ async function conflictError(
       conflicts: rows.map(({ booking, courtName, bookedByName }) => ({
         ...toResponse(booking),
         courtName,
-        // Em bloqueio e torneio, `booked_by` é alguém da equipe.
+        // Em bloqueio, torneio e aula, `booked_by` é alguém da equipe.
         customerName: booking.kind === 'rental' ? bookedByName : null,
       })),
     },

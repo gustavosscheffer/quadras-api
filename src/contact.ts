@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
-// Dados de contato e documentos do Brasil. Entram com ou sem pontuação e são guardados sem ela.
+// Dados pessoais de contas, alunos e arenas. Telefone e documento entram com ou sem pontuação e
+// são guardados sem ela.
 
 /** Telefone com DDD, ou internacional com `+`. Sai como `+5511987654321`. */
 export const phone = z
@@ -20,6 +21,15 @@ export const phone = z
     return z.NEVER
   })
   .describe('Com DDD, como (11) 98765-4321. De outro país, comece com + e o código do país')
+
+/** Data de nascimento. Não há regra por idade: só recusa o que é erro de digitação. */
+export const birthDate = z.iso
+  .date()
+  .refine(
+    (date) => date >= '1900-01-01' && date <= new Date().toISOString().slice(0, 10),
+    'Data de nascimento inválida.',
+  )
+  .describe('No formato AAAA-MM-DD')
 
 /** CPF ou CNPJ. Confere os dígitos, o que pega erro de digitação mas não prova que existe. */
 export const cpfOrCnpj = z

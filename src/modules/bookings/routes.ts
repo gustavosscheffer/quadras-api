@@ -9,7 +9,9 @@ import {
   authenticate,
   bearerAuth,
   findRole,
+  findTeacherId,
   forbidden,
+  unauthenticated,
 } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
@@ -17,6 +19,7 @@ import { formatPeriod } from '../../db/period.ts'
 import { arenas, bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { findNoticeHours } from '../cancellation-policy/routes.ts'
+import { assertNotStarted, cancelClassSession, isTaughtBy } from '../class-sessions/cancel.ts'
 import { notifyBookingCanceled, notifyBookingCreated } from '../notifications/notify.ts'
 import { bookingLimits } from './limits.ts'
 import { assertArenaOpen, calculatePrice } from './pricing.ts'
@@ -173,9 +176,9 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     {
       schema: {
         tags: ['Reservas'],
-        summary: 'Cancela uma reserva (quem reservou ou a equipe da arena)',
+        summary: 'Cancela uma reserva (quem reservou, a equipe da arena ou o professor da aula)',
         description:
-          'O cliente cancela até o prazo da arena, em `cancellation-policy`. A equipe cancela a qualquer momento.',
+          'O cliente cancela até o prazo da arena, em `cancellation-policy`. A equipe cancela a qualquer momento. Também cancela bloqueio, torneio e aula: na aula, use o `bookingId` dela. O professor cancela as aulas dele até o início.',
         security: bearerAuth,
         params: bookingParamsSchema,
         response: { 200: bookingSchema },
@@ -186,18 +189,24 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const user = await authenticate(db, request)
       const role = await findRole(db, arenaId, user.id, { allowSuspended: true })
       const isStaff = role !== null
+      const teacherId = isStaff ? null : await findTeacherId(db, arenaId, user.id)
       const isBooking = and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId))
 
       const canceled = await db.transaction(async (tx) => {
         // Com a linha travada, dois cancelamentos simultâneos não trocam quem cancelou.
         const [booking] = await tx.select().from(bookings).where(isBooking).for('no key update')
         if (!booking) throw bookingNotFound()
-        // Aula, bloqueio e torneio são da arena, então só a equipe cancela.
+        // Bloqueio e torneio são da arena, então só a equipe cancela.
         const isOwnRental = booking.kind === 'rental' && booking.bookedBy === user.id
-        if (!isOwnRental && !isStaff) throw forbidden()
+        const isOwnClass =
+          teacherId !== null &&
+          booking.kind === 'class' &&
+          (await isTaughtBy(tx, booking.id, teacherId))
+        if (!isOwnRental && !isOwnClass && !isStaff) throw forbidden()
         // Repetir o pedido não é erro, nem depois do prazo.
         if (booking.status === 'canceled') return booking
-        if (!isStaff) {
+        if (!isStaff && isOwnClass) assertNotStarted(booking.period.start)
+        else if (!isStaff) {
           assertWithinNotice(booking.period.start, await findNoticeHours(tx, arenaId))
         }
 
@@ -207,7 +216,9 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
           .where(isBooking)
           .returning()
         if (!updated) throw new Error('UPDATE não devolveu a reserva')
-        await notifyBookingCanceled(tx, updated, { id: user.id, name: user.name, isStaff })
+        const actor = { id: user.id, name: user.name, isStaff }
+        if (updated.kind === 'class') await cancelClassSession(tx, updated, actor)
+        else await notifyBookingCanceled(tx, updated, actor)
         return updated
       })
       return toResponse(canceled)
@@ -291,7 +302,13 @@ async function assertBelowLimits(
 ) {
   // Sem esta trava, reservas simultâneas em quadras diferentes contariam o mesmo total e
   // passariam do limite. Vem sempre depois da trava da quadra, para não haver deadlock.
-  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update')
+  const [customer] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), isNull(users.deletedAt)))
+    .for('no key update')
+  // A conta pode ter sido excluída enquanto este pedido esperava.
+  if (!customer) throw unauthenticated()
 
   const active = await tx.$count(
     bookings,

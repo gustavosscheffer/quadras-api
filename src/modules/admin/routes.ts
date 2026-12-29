@@ -272,15 +272,18 @@ async function lockArena(tx: Pick<Db, 'select'>, arenaId: number) {
   return arena
 }
 
+/** Travar todos, sempre na mesma ordem, impede que dois saiam ao mesmo tempo e não sobre nenhum. */
+export const lockAdmins = (tx: Pick<Db, 'select'>) =>
+  tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.platformAdmin, true))
+    .orderBy(asc(users.id))
+    .for('no key update')
+
 async function removeAdmin(db: Db, userId: number) {
   await db.transaction(async (tx) => {
-    // Travar todos, sempre na mesma ordem, impede que dois saiam ao mesmo tempo e não sobre nenhum.
-    const admins = await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.platformAdmin, true))
-      .orderBy(asc(users.id))
-      .for('no key update')
+    const admins = await lockAdmins(tx)
     if (!admins.some((admin) => admin.id === userId)) {
       throw new AppError(404, 'ADMIN_NOT_FOUND', 'Essa pessoa não é administradora.')
     }

@@ -1,8 +1,15 @@
-import { and, asc, eq, exists, inArray, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertRole, authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
+import {
+  assertRole,
+  authenticate,
+  bearerAuth,
+  findConfirmedUser,
+  findRole,
+  forbidden,
+} from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import type { Period } from '../../db/period.ts'
 import { arenas, bookings, recurringBookings, users } from '../../db/schema.ts'
@@ -52,7 +59,7 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
       await assertRole(db, arenaId, user.id, ['owner', 'manager', 'reception'])
       const firstPeriod = { start: new Date(startsAt), end: new Date(endsAt) }
       assertBookableStart(firstPeriod.start, false)
-      const customer = customerEmail ? await findCustomer(db, customerEmail) : user
+      const customer = customerEmail ? await findConfirmedUser(db, customerEmail) : user
 
       const created = await db.transaction(async (tx) => {
         await assertArenaApproved(tx, arenaId)
@@ -249,18 +256,6 @@ async function findSeries(db: Db, arenaId: number, id: number, userId: number) {
   }
   if (!isStaff && found.series.bookedBy !== userId) throw forbidden()
   return { ...found, isStaff }
-}
-
-async function findCustomer(db: Db, email: string) {
-  // Sem a confirmação, a reserva iria para quem cadastrou o e-mail de outra pessoa.
-  const [customer] = await db
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(and(eq(sql`lower(${users.email})`, email), isNotNull(users.emailVerifiedAt)))
-  if (!customer) {
-    throw new AppError(422, 'USER_NOT_FOUND', 'Não existe conta confirmada com esse e-mail.')
-  }
-  return customer
 }
 
 /** Soma as semanas na hora local, para o horário de verão não mudar a hora do jogo. */

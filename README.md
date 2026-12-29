@@ -29,9 +29,12 @@ todo dia das 6h às 23h. Pode ser rodado de novo: ele só completa o que falta.
 `POST /auth/signup` e `POST /auth/login` devolvem um `token`, que vale 30 dias. Mande-o nas outras
 rotas em `Authorization: Bearer <token>` (no `/docs`, pelo botão Authorize).
 
-O cadastro pede nome, e-mail, telefone com DDD e senha. Contas criadas antes de o telefone ser pedido
-continuam funcionando, com ele vazio. Para preencher ou corrigir: `PATCH /auth/me` com
-`{ "phone": "(11) 98765-4321" }`.
+O cadastro pede nome, e-mail, telefone com DDD, data de nascimento e senha. Contas criadas antes de o
+telefone ou a data serem pedidos continuam funcionando, com eles vazios. Para preencher ou corrigir, mande a `PATCH /auth/me` só o que
+mudou, de `name`, `phone` e `birthDate` (AAAA-MM-DD).
+
+Não há idade mínima nem regra por idade. A data de nascimento só aparece para a própria pessoa e
+para a equipe das arenas em que ela aceitou ser aluna.
 
 O cadastro envia um código de 6 dígitos por e-mail, que vale 15 minutos. Confirme em
 `POST /auth/verify-email`. Antes disso a conta entra, mas não reserva nem participa de equipe.
@@ -40,30 +43,65 @@ Sem `SMTP_URL` no `.env`, o e-mail aparece no terminal onde a API está rodando.
 Quem esqueceu a senha pede um código de 8 dígitos em `POST /auth/password/forgot` e o usa em
 `POST /auth/password/reset` com a senha nova. A troca sai da conta em todos os aparelhos.
 
+**Trocar o e-mail:** `POST /auth/email` com o e-mail novo e a senha atual manda um código para o endereço
+novo, e nada muda até ele ser confirmado em `POST /auth/email/confirm`. A troca sai dos outros aparelhos e
+avisa o endereço antigo.
+
+**Excluir a conta:** `POST /auth/delete` com a senha atual. Não tem volta.
+
+- Nome, e-mail, telefone e data de nascimento são apagados, e o e-mail fica livre para outro cadastro.
+- Reservas, aulas e presenças antigas continuam no histórico das arenas, como "Conta excluída".
+- Matrículas acabam, e a pessoa sai das equipes. As observações escritas por ela ou sobre ela são apagadas.
+- É recusado para quem tem reserva pela frente, é o único dono de uma arena, dá aula em uma turma ativa ou é
+  o único administrador da plataforma.
+
 Depois de 20 logins errados do mesmo IP, ou 50 na mesma conta, a API responde 429 por até 15 minutos.
 Cadastros param em 20 por hora por IP, e códigos em 5 por hora por e-mail.
 A recuperação de senha aceita 20 pedidos por hora por IP.
 
-| Ação                                                  | Cliente | Recepção | Gerente | Dono |
-| ----------------------------------------------------- | ------- | -------- | ------- | ---- |
-| Ver arenas, quadras e horários (nem precisa de login) | sim     | sim      | sim     | sim  |
-| Reservar e cancelar as próprias reservas              | sim (*) | sim      | sim     | sim  |
-| Cancelar qualquer reserva da arena                    |         | sim      | sim     | sim  |
-| Criar [reserva fixa](#reservas-fixas)                 |         | sim      | sim     | sim  |
-| [Bloquear quadra](#bloqueios-e-torneios)              |         | sim      | sim     | sim  |
-| Ver a [lista de cancelamentos](#cancelamento)         |         | sim      | sim     | sim  |
-| Ver nome e telefone de quem reservou (**)             |         | sim      | sim     | sim  |
-| Definir horário, preços e prazo de cancelamento       |         |          | sim     | sim  |
-| Cadastrar, editar e desativar quadra, e ver a equipe  |         |          | sim     | sim  |
-| Mudar a equipe                                        |         |          |         | sim  |
-| Ver e corrigir os dados de cadastro da arena          |         |          |         | sim  |
+| Ação                                                             | Cliente | Recepção | Gerente | Dono |
+| ---------------------------------------------------------------- | ------- | -------- | ------- | ---- |
+| Ver arenas, quadras e horários (nem precisa de login)            | sim     | sim      | sim     | sim  |
+| Reservar e cancelar as próprias reservas                         | sim (*) | sim      | sim     | sim  |
+| Cancelar qualquer reserva da arena                               |         | sim      | sim     | sim  |
+| Criar [reserva fixa](#reservas-fixas)                            |         | sim      | sim     | sim  |
+| [Bloquear quadra](#bloqueios-e-torneios)                         |         | sim      | sim     | sim  |
+| Ver a [lista de cancelamentos](#cancelamento)                    |         | sim      | sim     | sim  |
+| Ver nome e telefone de quem reservou (**)                        |         | sim      | sim     | sim  |
+| Definir horário, preços e prazo de cancelamento                  |         |          | sim     | sim  |
+| Cadastrar, editar e desativar quadra, e ver a equipe             |         |          | sim     | sim  |
+| [Convidar](#convites) e ver alunos, e escolher o professor deles |         | sim      | sim     | sim  |
+| Ver os [professores](#professores-e-alunos) da arena             |         | sim      | sim     | sim  |
+| Matricular aluno e agendar [aulas](#turmas-e-aulas)              |         | sim      | sim     | sim  |
+| Criar, mudar e encerrar [turma](#turmas-e-aulas)                 |         |          | sim     | sim  |
+| [Convidar](#convites) e desativar professor                      |         |          | sim     | sim  |
+| [Convidar](#convites) para a equipe e mudá-la                    |         |          |         | sim  |
+| Ver e corrigir os dados de cadastro da arena                     |         |          |         | sim  |
 
 (*) O cliente cancela até o [prazo da arena](#cancelamento).
 
 (**) Em `GET /arenas/:arenaId/bookings/:bookingId/contact`. O telefone só aparece se a pessoa já fez
 alguma reserva avulsa na arena.
 
-Os papéis valem por arena: quem é dono de uma é cliente nas outras.
+Os papéis valem por arena: quem é dono de uma é cliente nas outras. O
+[professor](#professores-e-alunos) é um acesso à parte, que não faz parte da equipe.
+
+## Convites
+
+Ninguém entra em uma arena sem aceitar, seja na equipe, como professor ou como aluno. O convite vai para quem
+já tem conta com e-mail confirmado, em `POST /arenas/:arenaId/access-invitations`:
+
+```json
+{ "email": "ana@exemplo.com", "role": "student" }
+```
+
+- `role` é `owner`, `manager`, `reception`, `teacher` ou `student`. O dono convida para todos, o gerente
+  chama professores e alunos, e a recepção, alunos.
+- A pessoa recebe um aviso, vê os convites em `GET /access-invitations` e responde em
+  `POST /access-invitations/:id/accept` ou `/decline`. Quem convidou é avisado da resposta.
+- O convite vale 7 dias. `GET /arenas/:arenaId/access-invitations` lista os abertos, e `DELETE .../:id` retira um.
+- Quem aceita ser aluno mostra à equipe nome, e-mail, telefone e data de nascimento. O professor dele vê só
+  nome e telefone.
 
 ## Criar e aprovar arenas
 
@@ -277,6 +315,93 @@ A equipe da arena reserva o mesmo horário toda semana em `POST /arenas/:arenaId
   `POST /arenas/:arenaId/recurring-bookings/:id/cancel`. O [prazo da arena](#cancelamento) vale para o
   cliente em cada semana: as que já passaram do prazo continuam valendo e voltam em `kept`.
 
+## Professores e alunos
+
+**Professores.** Entram por [convite](#convites). A mesma pessoa pode dar aula em várias arenas.
+
+- O professor vê onde dá aula em `GET /teaching` e escreve a apresentação dele em `PATCH /teaching`.
+- `PATCH /arenas/:arenaId/teachers/:teacherId` com `{ "active": false }` tira o acesso dele aos alunos da
+  arena. Os vínculos ficam guardados e voltam com `true`. Outras arenas não mudam. Quem ainda tem turma não
+  pode ser desativado.
+
+**Alunos.** Todo aluno tem conta e entra por [convite](#convites). Nome, telefone e data de nascimento vêm da
+conta, e só ele os corrige. Depois que ele aceita, a equipe define o nível em
+`PUT /arenas/:arenaId/students/:studentId/levels`, com `[{ "sportId": 1, "level": 2 }]`, e o professor.
+
+- Quem foi cadastrado antes de a conta ser obrigatória continua na lista. Para ligá-lo a uma conta sem perder
+  nível, turmas e presenças, mande também o `studentId` dele no convite.
+- `level` vai de 1 (iniciante) a 5 (avançado), um por modalidade. Os `sportId` estão em `GET /sports`.
+- `PATCH /arenas/:arenaId/students/:studentId` com `{ "active": false }` desativa o aluno, o que encerra as
+  matrículas dele.
+- `PUT` e `DELETE /arenas/:arenaId/students/:studentId/teachers/:teacherId` fazem e encerram o vínculo com
+  um professor. O aluno pode ter mais de um. Enquanto estiver em uma turma do professor, o vínculo não se
+  encerra.
+
+| O que                                 | Equipe | Professor do aluno | Outro professor |
+| ------------------------------------- | ------ | ------------------ | --------------- |
+| Ver nome, telefone e nível            | sim    | sim                |                 |
+| Mudar o nível (`PUT .../levels`)      | sim    | sim                |                 |
+| Ver a conta e os professores do aluno | sim    |                    |                 |
+| Ver a data de nascimento              | sim    |                    |                 |
+| Ver e escrever observações            |        | só as dele         |                 |
+
+As observações (`PUT .../notes`) são de cada professor: nem o dono da arena as vê.
+
+**Área do aluno.** `GET /learning` mostra as arenas em que a pessoa é aluna, com os níveis e as turmas dela.
+`GET /learning/lessons` lista as próximas aulas, e com `?when=past`, as que já passaram, com a presença. Os
+outros alunos da turma não aparecem.
+
+## Turmas e aulas
+
+O dono ou o gerente cria a turma em `POST /arenas/:arenaId/class-groups`:
+
+```json
+{
+  "name": "Iniciantes de terça",
+  "teacherId": 1,
+  "courtId": 1,
+  "sportId": 1,
+  "minLevel": 1,
+  "maxLevel": 2,
+  "capacity": 6,
+  "weekday": 2,
+  "startsAt": "18:00",
+  "durationMinutes": 60
+}
+```
+
+Uma turma tem um dia da semana. Quem treina duas vezes por semana entra em duas turmas.
+
+**Aulas.** Criar a turma não ocupa a quadra. A equipe agenda as datas em
+`POST /arenas/:arenaId/class-groups/:classGroupId/sessions` com `{ "weeks": 12, "startsOn": "2027-01-05" }`:
+
+- `weeks` vai de 1 a 26, uma aula por semana. Sem `startsOn`, continua depois da última aula agendada.
+- Cada aula ocupa a quadra como uma reserva e precisa caber no horário de funcionamento.
+- As datas em que a quadra ou o professor já está ocupado, mesmo em outra arena, ficam de fora e voltam em
+  `skipped` com o motivo. Se todas estiverem, a resposta é `CLASS_CONFLICT` e nada é gravado.
+- `scheduledUntil`, na turma, diz até quando há aulas. Nada é agendado sozinho.
+
+**Matrículas.** Em `POST .../class-groups/:classGroupId/enrollments` com `{ "studentId": 1 }`:
+
+- O nível do aluno na modalidade precisa estar entre os da turma, e precisa haver vaga.
+- O aluno entra na lista das aulas já agendadas e fica vinculado ao professor.
+- `PATCH .../enrollments/:enrollmentId` com `status` pausa (`paused`), retoma (`active`) ou encerra (`ended`).
+  A pausada guarda a vaga.
+- `plan` (`monthly`, `package` ou `single`) é só uma anotação enquanto não há pagamento.
+
+**No dia da aula.** O professor vê a agenda dele em
+`GET /arenas/:arenaId/class-sessions?from=...&to=...`, e a equipe vê a da arena toda.
+
+- `GET .../class-sessions/:sessionId` traz a lista de alunos.
+- `PUT .../class-sessions/:sessionId/attendance` marca a presença a partir do início da aula:
+  `[{ "studentId": 1, "status": "present" }]`, ou `absent`. Dá para corrigir depois.
+- Para cancelar uma aula, use o `bookingId` dela em `POST /arenas/:arenaId/bookings/:bookingId/cancel`. O
+  professor cancela as dele até o início, e a equipe a qualquer momento, menos a que já tem presença.
+
+**Mudar e encerrar.** `PATCH .../class-groups/:classGroupId` muda nome, professor, níveis e vagas, e o novo
+professor assume as aulas já agendadas. `POST .../class-groups/:classGroupId/end` encerra as matrículas,
+cancela as próximas aulas e não tem volta.
+
 ## Horários livres
 
 `GET /arenas/:arenaId/free-slots?date=2027-01-05&minutes=90` mostra o que pode ser reservado no dia, por
@@ -291,16 +416,20 @@ quadra, com o preço de cada horário. Não precisa de login.
 
 ## Avisos
 
-| O que aconteceu                        | Quem é avisado                 |
-| -------------------------------------- | ------------------------------ |
-| Reserva feita pelo cliente             | o cliente                      |
-| Reserva fixa criada pela equipe        | o cliente (um aviso por série) |
-| Cancelamento pela equipe               | o cliente                      |
-| Cancelamento pelo cliente              | toda a equipe da arena         |
-| Faltam 3 horas para o jogo             | o cliente                      |
-| Arena nova, ou corrigida após a recusa | administradores da plataforma  |
-| Arena aprovada ou recusada             | donos da arena                 |
-| Arena suspensa ou reativada            | donos da arena                 |
+| O que aconteceu                        | Quem é avisado                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------- |
+| Reserva feita pelo cliente             | o cliente                                                                 |
+| Reserva fixa criada pela equipe        | o cliente (um aviso por série)                                            |
+| Cancelamento pela equipe               | o cliente                                                                 |
+| Cancelamento pelo cliente              | toda a equipe da arena                                                    |
+| Faltam 3 horas para o jogo             | o cliente                                                                 |
+| Arena nova, ou corrigida após a recusa | administradores da plataforma                                             |
+| Arena aprovada ou recusada             | donos da arena                                                            |
+| Arena suspensa ou reativada            | donos da arena                                                            |
+| Aula cancelada                         | alunos com conta e o professor; a equipe, se foi o professor que cancelou |
+| Turma encerrada                        | alunos com conta e o professor (um aviso só)                              |
+| Convite para entrar em uma arena       | quem foi convidado                                                        |
+| Convite aceito ou recusado             | quem convidou                                                             |
 
 A equipe não é avisada das reservas que ela mesma faz ou cancela no próprio nome, nem recebe lembrete
 delas. Quem reserva com menos de 3 horas de antecedência recebe só a confirmação.
@@ -366,4 +495,6 @@ As migrations são escritas à mão porque o Drizzle não gera `EXCLUDE`. Para c
 
 - Avisos por WhatsApp e no celular.
 - Pagamento.
-- Rotas de professores, turmas, reposição e convites (as tabelas já existem).
+- Reposição e convites para vagas em aula (as tabelas já existem).
+- Remarcar uma aula, trocar o dia, a hora ou a quadra de uma turma, e professor substituto em uma aula só.
+- Apagar uma arena. O único dono de uma arena recusada, por exemplo, ainda não consegue excluir a conta.

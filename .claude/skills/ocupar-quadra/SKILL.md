@@ -30,12 +30,13 @@ A trava do passo 2 é obrigatória. Sem ela, gravações simultâneas que se sob
 
 ## Aulas (`class_sessions`)
 
-Ainda não há rotas de aula. Ao criá-las:
+O código de referência é `src/modules/class-groups/schedule.ts` para agendar e `src/modules/class-sessions/cancel.ts` para cancelar.
 
-- Crie a reserva `kind: 'class'` e a aula na mesma transação, com `period` idêntico: a FK `(booking_id, arena_id, period)` exige.
-- Para remarcar, atualize o `period` da reserva. A aula acompanha por `ON UPDATE CASCADE`.
-- `sessions_teacher_no_overlap` impede o professor de dar duas aulas ao mesmo tempo, mesmo em arenas diferentes. Traduza para 409. Trave também a linha do professor, sempre depois da quadra, pelo mesmo motivo do deadlock.
-- Cancelar a reserva não cancela a aula. A rota de cancelamento atual aceita qualquer `kind`, então trate os dois registros juntos quando houver aulas.
+- A reserva `kind: 'class'` e a aula nascem na mesma transação, com `period` idêntico: a FK `(booking_id, arena_id, period)` exige.
+- Para remarcar, atualize o `period` da reserva. A aula acompanha por `ON UPDATE CASCADE`. Ainda não há rota que remarque.
+- `sessions_teacher_no_overlap` impede o professor de dar duas aulas ao mesmo tempo, mesmo em arenas diferentes. Trave o professor com `lockActiveTeacher`, sempre depois da quadra, pelo mesmo motivo do deadlock.
+- Cancele pela reserva. Quem mudar o status de uma reserva de aula muda também o da aula.
+- Depois de mudar a agenda, chame `syncAttendances` para acertar a lista de alunos.
 
 ## Testes
 

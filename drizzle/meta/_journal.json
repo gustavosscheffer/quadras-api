@@ -71,6 +71,20 @@
       "when": 1798569890042,
       "tag": "0009_gestao_da_arena",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798571039069,
+      "tag": "0010_turmas_e_aulas",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798572265989,
+      "tag": "0011_convites_e_contas",
+      "breakpoints": true
     }
   ]
 }

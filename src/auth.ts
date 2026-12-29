@@ -1,9 +1,17 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
-import { and, eq, gt, isNotNull, lt, sql } from 'drizzle-orm'
+import { and, eq, gt, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import type { Db } from './db/client.ts'
-import { arenaMembers, arenas, type memberRole, sessions, users } from './db/schema.ts'
+import {
+  arenaMembers,
+  arenas,
+  arenaTeachers,
+  type memberRole,
+  sessions,
+  teachers,
+  users,
+} from './db/schema.ts'
 import { AppError } from './errors.ts'
 
 export type Role = (typeof memberRole.enumValues)[number]
@@ -77,19 +85,40 @@ export async function authenticate(
         name: users.name,
         email: users.email,
         phone: users.phone,
+        birthDate: users.birthDate,
         emailVerified: isNotNull(users.emailVerifiedAt).mapWith(Boolean),
         platformAdmin: users.platformAdmin,
         tokenHash: sessions.tokenHash,
       })
       .from(sessions)
       .innerJoin(users, eq(users.id, sessions.userId))
-      .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, sql`now()`)))
+      .where(
+        and(
+          eq(sessions.tokenHash, hashToken(token)),
+          gt(sessions.expiresAt, sql`now()`),
+          // Um login que cruzou com a exclusão da conta deixa uma sessão para trás.
+          isNull(users.deletedAt),
+        ),
+      )
     if (found && !found.emailVerified && !allowUnverified) {
       throw new AppError(403, 'EMAIL_NOT_VERIFIED', 'Confirme seu e-mail para continuar.')
     }
     if (found) return found
   }
-  throw new AppError(401, 'UNAUTHENTICATED', 'Entre na sua conta para continuar.')
+  throw unauthenticated()
+}
+
+/** Acha a conta que a equipe indicou pelo e-mail, ou responde 422. */
+export async function findConfirmedUser(db: Db, email: string) {
+  // Sem a confirmação, o acesso iria para quem cadastrou o e-mail de outra pessoa.
+  const [user] = await db
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(and(eq(sql`lower(${users.email})`, email), isNotNull(users.emailVerifiedAt)))
+  if (!user) {
+    throw new AppError(422, 'USER_NOT_FOUND', 'Não existe conta confirmada com esse e-mail.')
+  }
+  return user
 }
 
 // Permissões por arena ----------------------------------------------------
@@ -147,12 +176,43 @@ export async function assertRole(db: Db, arenaId: number, userId: number, allowe
   if (!role || !allowed.includes(role)) throw forbidden()
 }
 
+/** Id de professor da pessoa, se ela dá aula na arena. Não é um papel de `arena_members`. */
+export async function findTeacherId(db: Db, arenaId: number, userId: number) {
+  const [row] = await db
+    .select({ id: teachers.id })
+    .from(teachers)
+    .innerJoin(arenaTeachers, eq(arenaTeachers.teacherId, teachers.id))
+    .where(
+      and(
+        eq(teachers.userId, userId),
+        eq(arenaTeachers.arenaId, arenaId),
+        eq(arenaTeachers.active, true),
+      ),
+    )
+  return row?.id ?? null
+}
+
+/** Quem está pedindo. O dono que também dá aula é os dois. */
+export type Viewer = { isStaff: boolean; teacherId: number | null }
+export const staffViewer: Viewer = { isStaff: true, teacherId: null }
+
+/** Equipe ou professor da arena. Para os outros, responde como `assertRole`. */
+export async function findViewer(db: Db, arenaId: number, userId: number): Promise<Viewer> {
+  const teacherId = await findTeacherId(db, arenaId, userId)
+  if (teacherId !== null) return { isStaff: await isStaff(db, arenaId, userId), teacherId }
+  await assertRole(db, arenaId, userId, ['owner', 'manager', 'reception'])
+  return staffViewer
+}
+
 /** Autentica e exige um administrador da plataforma, que não depende de arena. */
 export async function authenticateAdmin(db: Db, request: FastifyRequest) {
   const user = await authenticate(db, request)
   if (!user.platformAdmin) throw forbidden()
   return user
 }
+
+export const unauthenticated = () =>
+  new AppError(401, 'UNAUTHENTICATED', 'Entre na sua conta para continuar.')
 
 export const arenaNotFound = () => new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
 

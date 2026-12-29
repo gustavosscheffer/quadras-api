@@ -1,12 +1,14 @@
 // Grava os avisos. Chame sempre com o `tx` da mudança: se ela falhar, o aviso some junto, e se
 // ela der certo, o aviso não se perde. O envio por e-mail fica em send.ts.
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, isNull } from 'drizzle-orm'
 import type { Db } from '../../db/client.ts'
 import type { Period } from '../../db/period.ts'
 import {
+  type accessInvitations,
   arenaMembers,
   arenas,
   type bookings,
+  type classGroups,
   courts,
   notifications,
   type recurringBookings,
@@ -151,6 +153,101 @@ export async function notifyArenaSuspension(tx: Tx, arena: Arena) {
   })
 }
 
+type ClassGroup = Pick<typeof classGroups.$inferSelect, 'arenaId' | 'courtId' | 'name'>
+
+/** Não diz o nome do aluno: a conta pode ser do responsável ou ter sido ligada por engano. */
+export async function notifyClassCanceled(
+  tx: Tx,
+  group: ClassGroup,
+  booking: Booking,
+  actor: Actor,
+  userIds: number[],
+) {
+  const place = await findPlace(tx, booking)
+  await insertNotices(tx, userIds, {
+    kind: 'class_canceled',
+    title: `Aula cancelada: ${place.arena}`,
+    body: `${actor.isStaff ? 'A arena' : actor.name} cancelou a aula da turma ${group.name}.\n${place.court}, ${formatWhen(booking.period, place.timezone)}.`,
+    arenaId: booking.arenaId,
+    bookingId: booking.id,
+  })
+}
+
+/** Um aviso só, e não um por aula. */
+export async function notifyClassGroupEnded(
+  tx: Tx,
+  group: ClassGroup,
+  canceled: Booking[],
+  userIds: number[],
+) {
+  const place = await findPlace(tx, group)
+  const dates = formatDates(
+    canceled.map((b) => b.period),
+    place.timezone,
+  )
+  await insertNotices(tx, userIds, {
+    kind: 'class_group_ended',
+    title: `Turma encerrada: ${place.arena}`,
+    body: [
+      `A turma ${group.name} foi encerrada.`,
+      ...(canceled.length > 0 ? [`Aulas canceladas (${canceled.length}): ${dates}.`] : []),
+    ].join('\n'),
+    arenaId: group.arenaId,
+  })
+}
+
+type AccessInvitation = Pick<typeof accessInvitations.$inferSelect, 'arenaId' | 'role'>
+
+const roleNames: Record<AccessInvitation['role'], string> = {
+  owner: 'dono',
+  manager: 'gerente',
+  reception: 'recepção',
+  teacher: 'professor',
+  student: 'aluno',
+}
+
+export async function notifyInvited(
+  tx: Tx,
+  invitation: AccessInvitation & { userId: number },
+  { days }: { days: number },
+) {
+  const arena = await findArenaName(tx, invitation.arenaId)
+  await insertNotices(tx, [invitation.userId], {
+    kind: 'access_invitation',
+    title: `Convite: ${arena}`,
+    body: [
+      `A arena ${arena} convidou você para entrar como ${roleNames[invitation.role]}.`,
+      ...(invitation.role === 'student'
+        ? ['Se aceitar, a equipe vai ver seu nome, e-mail, telefone e data de nascimento.']
+        : []),
+      `Responda na sua conta em até ${days} dias. Se não conhece essa arena, ignore ou recuse.`,
+    ].join('\n'),
+    arenaId: invitation.arenaId,
+  })
+}
+
+export async function notifyInvitationAnswered(
+  tx: Tx,
+  invitation: AccessInvitation & { invitedBy: number },
+  name: string,
+  accepted: boolean,
+) {
+  const arena = await findArenaName(tx, invitation.arenaId)
+  const answer = accepted ? 'aceitou' : 'recusou'
+  await insertNotices(tx, [invitation.invitedBy], {
+    kind: 'access_invitation_answered',
+    title: `Convite ${accepted ? 'aceito' : 'recusado'}: ${arena}`,
+    body: `${name} ${answer} o convite para entrar como ${roleNames[invitation.role]}.`,
+    arenaId: invitation.arenaId,
+  })
+}
+
+async function findArenaName(tx: Tx, arenaId: number) {
+  const [arena] = await tx.select({ name: arenas.name }).from(arenas).where(eq(arenas.id, arenaId))
+  if (!arena) throw new Error('A arena do convite não existe')
+  return arena.name
+}
+
 async function findOwners(tx: Tx, arenaId: number) {
   const owners = await tx
     .select({ id: arenaMembers.userId })
@@ -195,7 +292,13 @@ async function notifyCanceled(
 
 async function insertNotices(tx: Tx, userIds: number[], notice: Notice) {
   if (userIds.length === 0) return
-  await tx.insert(notifications).values(userIds.map((userId) => ({ ...notice, userId })))
+  // Uma reserva antiga pode ser de uma conta excluída, que não tem mais para onde avisar.
+  const recipients = await tx
+    .select({ userId: users.id })
+    .from(users)
+    .where(and(inArray(users.id, userIds), isNull(users.deletedAt)))
+  if (recipients.length === 0) return
+  await tx.insert(notifications).values(recipients.map(({ userId }) => ({ ...notice, userId })))
 }
 
 type Place = { arena: string; court: string; timezone: string }

@@ -190,7 +190,9 @@ describe('arena sem aprovação', () => {
       expect((await request(owner, 'GET', url)).statusCode, url).toBe(200)
     }
     const team = { email: customer.email, role: 'reception' }
-    expect((await request(owner, 'POST', `/arenas/${arenaId}/members`, team)).statusCode).toBe(201)
+    expect(
+      (await request(owner, 'POST', `/arenas/${arenaId}/access-invitations`, team)).statusCode,
+    ).toBe(201)
 
     const response = await book(owner)
     expect(response.statusCode).toBe(409)
@@ -652,6 +654,7 @@ describe('administradores da plataforma', () => {
         name: 'Ana',
         email: 'ana@exemplo.com',
         phone: '11987654321',
+        birthDate: '1992-02-29',
         password: 'praia-2027',
         platformAdmin: true,
       },

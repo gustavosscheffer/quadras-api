@@ -16,14 +16,16 @@ const cancelers = alias(users, 'cancelers')
 
 const cancellationSchema = bookingSchema.extend({
   courtName: z.string(),
-  title: z.string().nullable().describe('Só em bloqueio e torneio'),
-  customerName: z.string().nullable().describe('Vazio em bloqueio e torneio'),
+  title: z.string().nullable().describe('Motivo do bloqueio, nome do torneio ou da turma'),
+  customerName: z.string().nullable().describe('Vazio em bloqueio, torneio e aula'),
   recurringBookingId: z.number().nullable(),
   canceledAt: z.iso.datetime().nullable().describe('Vazio nos cancelamentos antigos'),
   canceledBy: z
     .object({
       name: z.string(),
-      isCustomer: z.boolean().describe('`true` se foi quem reservou, `false` se foi a equipe'),
+      isCustomer: z
+        .boolean()
+        .describe('`true` se foi quem reservou, `false` se foi a equipe ou o professor'),
     })
     .nullable()
     .describe('Vazio nos cancelamentos antigos'),
@@ -73,7 +75,7 @@ export async function cancellationRoutes(instance: FastifyInstance, { db }: { db
           ...toBooking(booking),
           courtName,
           title: booking.title,
-          // Em bloqueio e torneio, `booked_by` é alguém da equipe.
+          // Em bloqueio, torneio e aula, `booked_by` é alguém da equipe.
           customerName: isRental ? customerName : null,
           recurringBookingId: booking.recurringBookingId,
           canceledAt: booking.canceledAt?.toISOString() ?? null,

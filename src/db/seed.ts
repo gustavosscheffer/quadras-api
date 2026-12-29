@@ -63,6 +63,7 @@ const [user] = await db
     name: 'Dona da Arena',
     email: owner.email,
     phone: '+5511900000000',
+    birthDate: '1985-03-20',
     emailVerifiedAt: new Date(),
     passwordHash: await hashPassword(owner.password),
   })

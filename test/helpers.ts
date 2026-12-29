@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { afterAll, beforeEach } from 'vitest'
 import { buildApp } from '../src/app.ts'
 import { createSession, type Role } from '../src/auth.ts'
@@ -6,10 +6,15 @@ import { createDb } from '../src/db/client.ts'
 import {
   arenaMembers,
   arenas,
+  arenaTeachers,
   courts,
   openingHours,
   priceRules,
   sports,
+  studentLevels,
+  students,
+  teacherStudents,
+  teachers,
   users,
 } from '../src/db/schema.ts'
 import type { Email } from '../src/email.ts'
@@ -55,6 +60,36 @@ export async function setupApp() {
     if (member) await db.insert(arenaMembers).values({ ...member, userId: user.id })
     const { token } = await createSession(db, user.id)
     return { id: user.id, email: user.email, headers: { authorization: `Bearer ${token}` } }
+  }
+
+  /** Professor já aceito na arena. O caminho do convite está em access-invitations.test.ts. */
+  async function addTeacher(arenaId: number, userId: number) {
+    await db.insert(teachers).values({ userId }).onConflictDoNothing()
+    const [teacher] = await db.select().from(teachers).where(eq(teachers.userId, userId))
+    if (!teacher) throw new Error('Falha ao criar os dados de teste')
+    await db.insert(arenaTeachers).values({ arenaId, teacherId: teacher.id })
+    return teacher.id
+  }
+
+  type NewStudent = typeof students.$inferInsert & {
+    levels?: { sportId: number; level: number }[]
+    teacherId?: number
+  }
+  /** Aluno já aceito. Sem `userId`, é um dos cadastrados antes de a conta ser obrigatória. */
+  async function addStudent({ levels = [], teacherId, ...values }: NewStudent) {
+    const [student] = await db.insert(students).values(values).returning()
+    if (!student) throw new Error('Falha ao criar os dados de teste')
+    const studentId = student.id
+    if (levels.length > 0) {
+      await db.insert(studentLevels).values(levels.map((level) => ({ ...level, studentId })))
+    }
+    if (teacherId) {
+      const since = new Date().toISOString().slice(0, 10)
+      await db
+        .insert(teacherStudents)
+        .values({ arenaId: values.arenaId, teacherId, studentId, since })
+    }
+    return studentId
   }
 
   /** Dá às quadras o mesmo preço em qualquer dia e hora. */
@@ -105,5 +140,5 @@ export async function setupApp() {
     return { arena, otherArena, sport, court, otherCourt, owner, otherOwner, customer }
   }
 
-  return { app, db, outbox, createFixture, createUser, setPrice }
+  return { app, db, outbox, createFixture, createUser, setPrice, addTeacher, addStudent }
 }

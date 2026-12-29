@@ -9,6 +9,7 @@ const ana = {
   name: 'Ana',
   email: 'ana@exemplo.com',
   phone: '(11) 98765-4321',
+  birthDate: '1992-02-29',
   password: 'praia-2027',
 }
 
@@ -37,6 +38,7 @@ it('cria a conta, entra e mostra quem está logado', async () => {
       name: 'Ana',
       email: 'ana@exemplo.com',
       phone: '+5511987654321',
+      birthDate: '1992-02-29',
       emailVerified: false,
     },
   })
@@ -308,9 +310,16 @@ it('limita os pedidos de troca de senha para o mesmo e-mail, com ou sem conta', 
   expect((await forgot()).statusCode).toBe(429)
 })
 
-it('exige telefone no cadastro', async () => {
-  const { phone, ...withoutPhone } = ana
-  for (const payload of [withoutPhone, { ...ana, phone: null }, { ...ana, phone: '98765-4321' }]) {
+it('exige telefone e data de nascimento no cadastro', async () => {
+  for (const wrong of [
+    { phone: undefined },
+    { phone: null },
+    { phone: '98765-4321' },
+    { birthDate: undefined },
+    { birthDate: null },
+    { birthDate: '2023-02-29' },
+  ]) {
+    const payload = { ...ana, ...wrong }
     const response = await post('signup', payload)
     expect(response.statusCode).toBe(400)
     expect(response.json().code).toBe('VALIDATION_ERROR')
@@ -318,11 +327,11 @@ it('exige telefone no cadastro', async () => {
   expect(await db.$count(users)).toBe(0)
 })
 
-it('conta antiga, sem telefone, continua funcionando e preenche depois', async () => {
+it('conta antiga, sem telefone e nascimento, continua funcionando e preenche depois', async () => {
   const { customer, arena, court } = await createFixture()
   const { headers } = customer
   const current = await app.inject({ url: '/auth/me', headers })
-  expect(current.json().phone).toBeNull()
+  expect(current.json()).toMatchObject({ phone: null, birthDate: null })
   const booking = await app.inject({
     method: 'POST',
     url: `/arenas/${arena.id}/bookings`,
@@ -338,13 +347,18 @@ it('conta antiga, sem telefone, continua funcionando e preenche depois', async (
   const change = (payload: object, auth = true) =>
     app.inject({ method: 'PATCH', url: '/auth/me', headers: auth ? headers : {}, payload })
   expect((await change({ phone: '11 3456-7890' }, false)).statusCode).toBe(401)
-  for (const payload of [{}, { phone: null }, { phone: '123' }]) {
+  for (const payload of [{}, { phone: null }, { phone: '123' }, { birthDate: null }]) {
     expect((await change(payload)).statusCode).toBe(400)
   }
   const changed = await change({ phone: '11 3456-7890' })
   expect(changed.statusCode).toBe(200)
   expect(changed.json().phone).toBe('+551134567890')
   expect((await app.inject({ url: '/auth/me', headers })).json().phone).toBe('+551134567890')
+  // Um campo não apaga o outro.
+  const born = await change({ birthDate: '2015-08-10' })
+  expect(born.json()).toMatchObject({ phone: '+551134567890', birthDate: '2015-08-10' })
+  expect((await app.inject({ url: '/auth/me', headers })).json().birthDate).toBe('2015-08-10')
   // Só a conta de quem pediu muda.
   expect(await db.$count(users, eq(users.phone, '+551134567890'))).toBe(1)
+  expect(await db.$count(users, eq(users.birthDate, '2015-08-10'))).toBe(1)
 })

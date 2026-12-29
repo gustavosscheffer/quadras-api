@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cpfOrCnpj, phone, state } from '../src/contact.ts'
+import { birthDate, cpfOrCnpj, phone, state } from '../src/contact.ts'
 
 it('guarda o telefone no formato internacional', () => {
   for (const [typed, stored] of [
@@ -50,6 +50,17 @@ it('recusa documento com dígito errado, repetido ou incompleto', () => {
     '5299822472',
   ]) {
     expect(cpfOrCnpj.safeParse(typed).success, typed).toBe(false)
+  }
+})
+
+it('aceita data de nascimento de qualquer idade, mas não futura nem impossível', () => {
+  const today = new Date().toISOString().slice(0, 10)
+  for (const typed of ['1900-01-01', '1992-02-29', '2020-06-15', today]) {
+    expect(birthDate.safeParse(typed).success, typed).toBe(true)
+  }
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  for (const typed of ['', '1899-12-31', '2023-02-29', '15/06/1990', '1990-6-15', tomorrow]) {
+    expect(birthDate.safeParse(typed).success, typed).toBe(false)
   }
 })
 
