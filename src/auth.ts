@@ -76,6 +76,7 @@ export async function authenticate(
         id: users.id,
         name: users.name,
         email: users.email,
+        phone: users.phone,
         emailVerified: isNotNull(users.emailVerifiedAt).mapWith(Boolean),
         platformAdmin: users.platformAdmin,
         tokenHash: sessions.tokenHash,

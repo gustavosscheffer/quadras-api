@@ -9,13 +9,28 @@ type Person = { id: number; email: string; headers: { authorization: string } }
 
 const request = (
   person: Person | null,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   url: string,
   payload?: object,
 ) => app.inject({ method, url, headers: person?.headers, payload })
 
-const create = (person: Person | null, payload: object = { name: 'Praia Norte', slug: 'norte' }) =>
-  request(person, 'POST', '/arenas', payload)
+const registration = {
+  address: 'Rua da Praia, 10, Centro',
+  city: 'Santos',
+  state: 'SP',
+  phone: '(13) 3456-7890',
+  document: '11.222.333/0001-81',
+}
+/** Os mesmos dados, como ficam guardados. */
+const saved = { ...registration, phone: '+551334567890', document: '11222333000181' }
+
+const create = (person: Person | null, payload: object = {}) =>
+  request(person, 'POST', '/arenas', {
+    name: 'Praia Norte',
+    slug: 'norte',
+    ...registration,
+    ...payload,
+  })
 const approve = (person: Person | null, arenaId: number) =>
   request(person, 'POST', `/admin/arenas/${arenaId}/approve`)
 const reject = (person: Person | null, arenaId: number, reason = 'Endereço não confere') =>
@@ -75,6 +90,7 @@ describe('criar arena', () => {
       slug: 'praia-norte',
       timezone: 'America/Sao_Paulo',
       status: 'pending',
+      ...saved,
     })
     expect((await request(ana, 'GET', '/auth/me')).json().arenas).toEqual([
       {
@@ -112,6 +128,15 @@ describe('criar arena', () => {
       { slug: 'açaí' },
       { timezone: 'Brasil' },
       { timezone: '+03:00' },
+      { address: undefined },
+      { address: ' ' },
+      { city: undefined },
+      { state: undefined },
+      { state: 'XX' },
+      { phone: undefined },
+      { phone: '3456-7890' },
+      { document: undefined },
+      { document: '11.222.333/0001-82' },
     ]) {
       const response = await create(ana, { name: 'Praia', slug: 'praia', ...wrong })
       expect(response.statusCode).toBe(400)
@@ -269,6 +294,7 @@ describe('aprovar e recusar', () => {
         status: 'pending',
         rejectionReason: null,
         createdAt: expect.any(String),
+        ...saved,
         createdBy: { userId: owner.id, name: 'nova-dona', email: owner.email },
       },
     ])
@@ -277,6 +303,175 @@ describe('aprovar e recusar', () => {
       { name: 'Arena A', createdBy: null },
       { name: 'Arena B', createdBy: null },
     ])
+  })
+})
+
+describe('lista pública de arenas', () => {
+  const list = async (query = '') => {
+    const response = await request(null, 'GET', `/arenas${query}`)
+    expect(response.statusCode, query).toBe(200)
+    return response.json() as { id: number; name: string }[]
+  }
+  const names = async (query = '') => (await list(query)).map((arena) => arena.name)
+
+  /** Arenas aprovadas em cidades diferentes, fora da ordem alfabética. */
+  async function createListed() {
+    const approved = { status: 'approved', document: saved.document } as const
+    await db.insert(arenas).values([
+      { ...approved, name: 'Saque', slug: 'saque', city: 'Santos', state: 'SP' },
+      { ...approved, name: 'Águia Tênis', slug: 'aguia', city: 'São Paulo', state: 'SP' },
+      { ...approved, name: 'bola 100%', slug: 'bola', city: 'Santos', state: 'BA' },
+      { ...approved, name: 'Antiga', slug: 'antiga', document: null },
+    ])
+  }
+
+  it('sem login, mostra o contato da arena aprovada, sem o documento', async () => {
+    const ana = await createUser('ana')
+    const arenaId: number = (await create(ana)).json().id
+    await approve(await createAdmin(), arenaId)
+    const { document: _, ...visible } = saved
+    expect(await list()).toEqual([
+      {
+        id: arenaId,
+        name: 'Praia Norte',
+        slug: 'norte',
+        timezone: 'America/Sao_Paulo',
+        ...visible,
+      },
+    ])
+  })
+
+  it('pendente ou recusada não aparece, nem para o dono ou o administrador', async () => {
+    const { arenaId, owner } = await createPending()
+    const admin = await createAdmin()
+    for (const step of ['pendente', 'recusada']) {
+      for (const person of [null, owner, admin]) {
+        const response = await request(person, 'GET', '/arenas?name=praia')
+        expect(response.json(), step).toEqual([])
+      }
+      await reject(admin, arenaId)
+    }
+    await approve(admin, arenaId)
+    expect(await names()).toEqual(['Arena A', 'Arena B', 'Praia Norte'])
+  })
+
+  it('vem em ordem alfabética, com as antigas sem dados de cadastro', async () => {
+    await createListed()
+    const all = await list()
+    expect(all.map((arena) => arena.name)).toEqual(['Águia Tênis', 'Antiga', 'bola 100%', 'Saque'])
+    const empty = { address: null, city: null, state: null, phone: null }
+    expect(all[1]).toMatchObject(empty)
+  })
+
+  it('filtra por nome, cidade e estado, sem ligar para acento e maiúscula', async () => {
+    await createListed()
+    expect(await names('?city=sao%20paulo')).toEqual(['Águia Tênis'])
+    expect(await names('?city=SANTOS')).toEqual(['bola 100%', 'Saque'])
+    expect(await names('?city=santos&state=sp')).toEqual(['Saque'])
+    expect(await names('?name=TENIS')).toEqual(['Águia Tênis'])
+    expect(await names(`?name=${encodeURIComponent('águia')}`)).toEqual(['Águia Tênis'])
+    // `%` é texto comum, não curinga.
+    expect(await names('?name=%25')).toEqual(['bola 100%'])
+    expect(await names('?city=Sant')).toEqual([])
+  })
+
+  it('divide em páginas de 50, sem repetir nem pular arenas de mesmo nome', async () => {
+    await db.insert(arenas).values(
+      Array.from({ length: 51 }, (_, i) => ({
+        name: 'Praia',
+        slug: `praia-${i}`,
+        status: 'approved' as const,
+      })),
+    )
+    const pages = [await list(), await list('?page=2'), await list('?page=3')]
+    expect(pages.map((page) => page.length)).toEqual([50, 1, 0])
+    expect(new Set(pages.flat().map((arena) => arena.id)).size).toBe(51)
+  })
+
+  it('rejeita filtro inválido', async () => {
+    for (const query of ['state=XX', 'city=', 'name=%20', 'page=0', 'page=x']) {
+      const response = await request(null, 'GET', `/arenas?${query}`)
+      expect(response.statusCode, query).toBe(400)
+      expect(response.json().code).toBe('VALIDATION_ERROR')
+    }
+  })
+})
+
+describe('dados de cadastro da arena', () => {
+  const url = (arenaId: number) => `/arenas/${arenaId}/registration`
+  const read = (person: Person | null, arenaId: number) => request(person, 'GET', url(arenaId))
+  const change = (person: Person | null, arenaId: number, payload: object) =>
+    request(person, 'PATCH', url(arenaId), payload)
+
+  it('só o dono vê e muda, mesmo depois da aprovação', async () => {
+    const { arenaId, owner, customer, otherOwner } = await createPending()
+    const admin = await createAdmin()
+    for (const status of [404, 403]) {
+      expect((await read(null, arenaId)).statusCode).toBe(401)
+      for (const person of [customer, otherOwner, admin]) {
+        expect((await read(person, arenaId)).statusCode).toBe(status)
+        expect((await change(person, arenaId, { city: 'X' })).statusCode).toBe(status)
+      }
+      await approve(admin, arenaId)
+    }
+    for (const role of ['manager', 'reception'] as const) {
+      const member = await createUser(role, { arenaId, role })
+      expect((await read(member, arenaId)).statusCode).toBe(403)
+      expect((await change(member, arenaId, { city: 'X' })).statusCode).toBe(403)
+    }
+    expect((await read(owner, arenaId)).json()).toEqual(saved)
+  })
+
+  it('nenhuma rota pública nem GET /auth/me mostra o documento', async () => {
+    const { arenaId, owner, publicUrls } = await createPending()
+    await approve(await createAdmin(), arenaId)
+    for (const response of [
+      ...(await Promise.all(publicUrls.map((path) => request(null, 'GET', path)))),
+      await request(owner, 'GET', '/auth/me'),
+    ]) {
+      expect(response.statusCode).toBe(200)
+      expect(response.body).not.toContain(saved.document)
+    }
+  })
+
+  it('muda só o que foi enviado e recusa dado inválido', async () => {
+    const { arenaId, owner } = await createPending()
+    const response = await change(owner, arenaId, { city: ' Guarujá ', document: '529.982.247-25' })
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ ...saved, city: 'Guarujá', document: '52998224725' })
+    for (const wrong of [{}, { city: null }, { phone: '1' }, { document: '1' }, { status: 'x' }]) {
+      expect((await change(owner, arenaId, wrong)).statusCode).toBe(400)
+    }
+    const extra = await change(owner, arenaId, { city: 'Santos', status: 'approved' })
+    expect(extra.statusCode).toBe(200)
+    const [arena] = await db.select().from(arenas).where(eq(arenas.id, arenaId))
+    expect(arena?.status).toBe('pending')
+  })
+
+  it('corrigir uma arena recusada a devolve para a fila', async () => {
+    const { arenaId, owner } = await createPending()
+    const admin = await createAdmin()
+    await reject(admin, arenaId)
+    expect((await change(owner, arenaId, { address: 'Rua Nova, 1' })).statusCode).toBe(200)
+    expect((await request(admin, 'GET', '/admin/arenas')).json()).toMatchObject([
+      { id: arenaId, address: 'Rua Nova, 1', status: 'pending', rejectionReason: null },
+    ])
+  })
+
+  it('arena antiga preenche uma vez, e aprovada não troca o documento', async () => {
+    const { arena, owner } = await createFixture()
+    const empty = { address: null, city: null, state: null, phone: null, document: null }
+    expect((await read(owner, arena.id)).json()).toEqual(empty)
+    expect((await change(owner, arena.id, registration)).json()).toEqual(saved)
+
+    const swap = await change(owner, arena.id, { document: '529.982.247-25' })
+    expect(swap.statusCode).toBe(409)
+    expect(swap.json().code).toBe('ARENA_DOCUMENT_LOCKED')
+    // Reenviar o mesmo documento com outra correção não é troca.
+    const same = await change(owner, arena.id, { ...registration, city: 'Guarujá' })
+    expect(same.json()).toEqual({ ...saved, city: 'Guarujá' })
+    const [current] = await db.select().from(arenas).where(eq(arenas.id, arena.id))
+    expect(current?.status).toBe('approved')
   })
 })
 
@@ -308,6 +503,7 @@ describe('administradores da plataforma', () => {
       payload: {
         name: 'Ana',
         email: 'ana@exemplo.com',
+        phone: '11987654321',
         password: 'praia-2027',
         platformAdmin: true,
       },

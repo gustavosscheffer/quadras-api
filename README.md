@@ -27,6 +27,10 @@ todo dia das 6h às 23h. Pode ser rodado de novo: ele só completa o que falta.
 `POST /auth/signup` e `POST /auth/login` devolvem um `token`, que vale 30 dias. Mande-o nas outras
 rotas em `Authorization: Bearer <token>` (no `/docs`, pelo botão Authorize).
 
+O cadastro pede nome, e-mail, telefone com DDD e senha. Contas criadas antes de o telefone ser pedido
+continuam funcionando, com ele vazio. Para preencher ou corrigir: `PATCH /auth/me` com
+`{ "phone": "(11) 98765-4321" }`.
+
 O cadastro envia um código de 6 dígitos por e-mail, que vale 15 minutos. Confirme em
 `POST /auth/verify-email`. Antes disso a conta entra, mas não reserva nem participa de equipe.
 Sem `SMTP_URL` no `.env`, o e-mail aparece no terminal onde a API está rodando.
@@ -38,16 +42,20 @@ Depois de 20 logins errados do mesmo IP, ou 50 na mesma conta, a API responde 42
 Cadastros param em 20 por hora por IP, e códigos em 5 por hora por e-mail.
 A recuperação de senha aceita 20 pedidos por hora por IP.
 
-| Ação                                                   | Cliente | Recepção | Gerente | Dono |
-| ------------------------------------------------------ | ------- | -------- | ------- | ---- |
-| Ver quadras e horários ocupados (nem precisa de login) | sim     | sim      | sim     | sim  |
-| Reservar e cancelar as próprias reservas               | sim (*) | sim      | sim     | sim  |
-| Cancelar qualquer reserva da arena                     |         | sim      | sim     | sim  |
-| Definir horário, preços e prazo de cancelamento        |         |          | sim     | sim  |
-| Cadastrar quadra e ver a equipe                        |         |          | sim     | sim  |
-| Mudar a equipe                                         |         |          |         | sim  |
+| Ação                                                  | Cliente | Recepção | Gerente | Dono |
+| ----------------------------------------------------- | ------- | -------- | ------- | ---- |
+| Ver arenas, quadras e horários (nem precisa de login) | sim     | sim      | sim     | sim  |
+| Reservar e cancelar as próprias reservas              | sim (*) | sim      | sim     | sim  |
+| Cancelar qualquer reserva da arena                    |         | sim      | sim     | sim  |
+| Ver nome e telefone de quem reservou (**)             |         | sim      | sim     | sim  |
+| Definir horário, preços e prazo de cancelamento       |         |          | sim     | sim  |
+| Cadastrar quadra e ver a equipe                       |         |          | sim     | sim  |
+| Mudar a equipe                                        |         |          |         | sim  |
+| Ver e corrigir os dados de cadastro da arena          |         |          |         | sim  |
 
 (*) O cliente cancela até o [prazo da arena](#cancelamento).
+
+(**) Em `GET /arenas/:arenaId/bookings/:bookingId/contact`.
 
 Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
@@ -56,7 +64,15 @@ Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 Qualquer conta confirmada cria uma arena em `POST /arenas` e vira dona dela:
 
 ```json
-{ "name": "Arena Praia Norte", "slug": "praia-norte" }
+{
+  "name": "Arena Praia Norte",
+  "slug": "praia-norte",
+  "address": "Rua da Praia, 10, Centro",
+  "city": "Santos",
+  "state": "SP",
+  "phone": "(13) 3456-7890",
+  "document": "11.222.333/0001-81"
+}
 ```
 
 A arena nasce pendente. O dono já pode cadastrar quadras, horário, preços e equipe, mas ela não
@@ -65,14 +81,14 @@ uma recusa aparecem para a equipe em `GET /auth/me`.
 
 Quem aprova é o administrador da plataforma, um nível à parte dos papéis de arena:
 
-| Rota                                  | O que faz                                         |
-| ------------------------------------- | ------------------------------------------------- |
-| `GET /admin/arenas?status=pending`    | Lista as arenas pendentes, aprovadas ou recusadas |
-| `POST /admin/arenas/:arenaId/approve` | Aprova uma arena pendente ou recusada             |
-| `POST /admin/arenas/:arenaId/reject`  | Recusa, com um motivo: `{ "reason": "..." }`      |
-| `GET /admin/admins`                   | Lista os administradores                          |
-| `POST /admin/admins`                  | Dá o nível a outra conta: `{ "email": "..." }`    |
-| `DELETE /admin/admins/:userId`        | Tira o nível de alguém, menos do último           |
+| Rota                                  | O que faz                                      |
+| ------------------------------------- | ---------------------------------------------- |
+| `GET /admin/arenas?status=pending`    | Lista as arenas da situação, com o cadastro    |
+| `POST /admin/arenas/:arenaId/approve` | Aprova uma arena pendente ou recusada          |
+| `POST /admin/arenas/:arenaId/reject`  | Recusa, com um motivo: `{ "reason": "..." }`   |
+| `GET /admin/admins`                   | Lista os administradores                       |
+| `POST /admin/admins`                  | Dá o nível a outra conta: `{ "email": "..." }` |
+| `DELETE /admin/admins/:userId`        | Tira o nível de alguém, menos do último        |
 
 O primeiro administrador só pode ser criado por quem tem acesso ao banco. Crie a conta, confirme o
 e-mail e rode:
@@ -85,6 +101,34 @@ pnpm db:make-admin voce@exemplo.com
 - Uma arena aprovada não pode mais ser recusada.
 - Cada conta cria no máximo 10 arenas por dia.
 - `slug` é um nome único, com letras sem acento, números e hífen. `timezone` é opcional.
+
+### Dados de cadastro da arena
+
+Endereço, cidade, estado, telefone e CPF ou CNPJ são obrigatórios para criar uma arena. O dono os vê em
+`GET /arenas/:arenaId/registration` e corrige em `PATCH` no mesmo endereço, mandando só o que mudou.
+
+- `document` é o CNPJ da arena ou o CPF do responsável, e aceita o CNPJ com letras. A API confere os
+  dígitos, o que pega erro de digitação, mas não consulta a Receita.
+- Depois da aprovação, endereço, cidade, estado e telefone aparecem na [lista pública](#encontrar-uma-arena).
+  O documento só aparece para o dono e o administrador da plataforma.
+- Corrigir uma arena recusada a devolve para a fila de aprovação.
+- Depois da aprovação, o documento já preenchido não muda (`ARENA_DOCUMENT_LOCKED`).
+- Arenas criadas antes desses campos continuam funcionando, com eles vazios até o dono preencher.
+
+## Encontrar uma arena
+
+`GET /arenas?city=santos&state=SP` lista as arenas aprovadas, em ordem alfabética, com nome, endereço,
+cidade, estado e telefone. Não precisa de login.
+
+- `name` busca por parte do nome. `city` pede o nome completo da cidade. Os dois ignoram acentos e
+  maiúsculas.
+- Todos os filtros são opcionais e podem ser combinados.
+- Cada página tem até 50 arenas. Para as seguintes, use `page=2`, `page=3` e assim por diante, até vir
+  uma lista vazia.
+- Arenas antigas sem os dados de cadastro aparecem com eles vazios (`null`), mas não nas buscas por cidade
+  ou estado.
+- Com o `id` da arena, veja as quadras em `GET /arenas/:arenaId/courts` e os
+  [horários livres](#horários-livres).
 
 ## Limites de reserva
 
@@ -190,7 +234,6 @@ As migrations são escritas à mão porque o Drizzle não gera `EXCLUDE`. Para c
 
 ## Ainda não tem
 
-- Lista pública de arenas, para o cliente encontrar uma.
 - Aviso por e-mail de arena nova e do resultado da aprovação.
 - Pagamento.
 - Rotas de professores, turmas, reposição e convites (as tabelas já existem).

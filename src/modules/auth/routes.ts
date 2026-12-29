@@ -10,6 +10,7 @@ import {
   hashPassword,
   verifyPassword,
 } from '../../auth.ts'
+import { phone } from '../../contact.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
 import {
@@ -47,6 +48,7 @@ const newPassword = z.string().min(8).max(128)
 const signupSchema = z.object({
   name: z.string().trim().min(1).max(100),
   email,
+  phone,
   password: newPassword,
 })
 const loginSchema = z.object({ email, password: z.string().min(1).max(128) })
@@ -72,6 +74,7 @@ const userSchema = z.object({
   id: z.number(),
   name: z.string(),
   email: z.string(),
+  phone: z.string().nullable().describe('Vazio nas contas criadas antes de ele ser pedido'),
   emailVerified: z.boolean(),
 })
 const sessionSchema = z.object({
@@ -113,7 +116,7 @@ export async function authRoutes(
       },
     },
     async (request, reply) => {
-      const { name, email, password } = request.body
+      const { name, email, phone, password } = request.body
       await hitRateLimit(db, limits.signupByIp(request.ip))
       await hitRateLimit(db, limits.codeByEmail(email))
       const passwordHash = await hashPassword(password)
@@ -125,7 +128,10 @@ export async function authRoutes(
           await tx
             .delete(users)
             .where(and(eq(sql`lower(${users.email})`, email), isNull(users.emailVerifiedAt)))
-          const [user] = await tx.insert(users).values({ name, email, passwordHash }).returning()
+          const [user] = await tx
+            .insert(users)
+            .values({ name, email, phone, passwordHash })
+            .returning()
           if (!user) throw new Error('INSERT não devolveu a conta')
           await tx.insert(emailCodes).values({ userId: user.id, ...newCode })
           return { ...(await createSession(tx, user.id)), user: { ...user, emailVerified: false } }
@@ -351,6 +357,25 @@ export async function authRoutes(
         .where(eq(arenaMembers.userId, user.id))
         .orderBy(asc(arenas.name), asc(arenas.id))
       return { ...user, arenas: rows }
+    },
+  )
+
+  app.patch(
+    '/me',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Preenche ou corrige o telefone da conta',
+        security: bearerAuth,
+        body: z.object({ phone }),
+        response: { 200: userSchema },
+      },
+    },
+    async (request) => {
+      const user = await authenticate(db, request, { allowUnverified: true })
+      const { phone } = request.body
+      await db.update(users).set({ phone }).where(eq(users.id, user.id))
+      return { ...user, phone }
     },
   )
 }

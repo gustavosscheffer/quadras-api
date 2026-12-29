@@ -42,3 +42,8 @@ export const bookingSchema = z.object({
   endsAt: z.iso.datetime(),
   priceCents: z.number().int(),
 })
+
+export const contactSchema = z.object({
+  name: z.string(),
+  phone: z.string().nullable().describe('Vazio se a conta é antiga e ainda não preencheu'),
+})

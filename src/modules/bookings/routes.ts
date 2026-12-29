@@ -2,7 +2,14 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertArenaVisible, authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
+import {
+  assertArenaVisible,
+  assertRole,
+  authenticate,
+  bearerAuth,
+  findRole,
+  forbidden,
+} from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
 import { formatPeriod } from '../../db/period.ts'
@@ -15,6 +22,7 @@ import {
   arenaParamsSchema,
   bookingParamsSchema,
   bookingSchema,
+  contactSchema,
   createBookingSchema,
   listBookingsQuerySchema,
 } from './schemas.ts'
@@ -116,6 +124,31 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     },
   )
 
+  app.get(
+    '/:bookingId/contact',
+    {
+      schema: {
+        tags: ['Reservas'],
+        summary: 'Mostra o nome e o telefone de quem reservou (equipe da arena)',
+        security: bearerAuth,
+        params: bookingParamsSchema,
+        response: { 200: contactSchema },
+      },
+    },
+    async (request) => {
+      const { arenaId, bookingId } = request.params
+      const user = await authenticate(db, request)
+      await assertRole(db, arenaId, user.id, ['owner', 'manager', 'reception'])
+      const [contact] = await db
+        .select({ name: users.name, phone: users.phone })
+        .from(bookings)
+        .innerJoin(users, eq(users.id, bookings.bookedBy))
+        .where(and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId)))
+      if (!contact) throw bookingNotFound()
+      return contact
+    },
+  )
+
   app.post(
     '/:bookingId/cancel',
     {
@@ -138,7 +171,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const canceled = await db.transaction(async (tx) => {
         // Com a linha travada, dois cancelamentos simultâneos não trocam quem cancelou.
         const [booking] = await tx.select().from(bookings).where(isBooking).for('no key update')
-        if (!booking) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
+        if (!booking) throw bookingNotFound()
         // Aula, bloqueio e torneio são da arena, então só a equipe cancela.
         const isOwnRental = booking.kind === 'rental' && booking.bookedBy === user.id
         if (!isOwnRental && !isStaff) throw forbidden()
@@ -160,6 +193,8 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     },
   )
 }
+
+const bookingNotFound = () => new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
 
 /** Vale também para a equipe. Dispensa trava porque a aprovação não volta atrás. */
 async function assertArenaApproved(db: Db, arenaId: number) {

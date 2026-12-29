@@ -5,7 +5,12 @@ import { nextWeek, setupApp } from './helpers.ts'
 
 const { app, db, outbox, createFixture } = await setupApp()
 
-const ana = { name: 'Ana', email: 'ana@exemplo.com', password: 'praia-2027' }
+const ana = {
+  name: 'Ana',
+  email: 'ana@exemplo.com',
+  phone: '(11) 98765-4321',
+  password: 'praia-2027',
+}
 
 const post = (path: string, payload?: object, token?: string) =>
   app.inject({
@@ -27,7 +32,13 @@ it('cria a conta, entra e mostra quem está logado', async () => {
   expect(signup.json()).toEqual({
     token: expect.any(String),
     expiresAt: expect.any(String),
-    user: { id: expect.any(Number), name: 'Ana', email: 'ana@exemplo.com', emailVerified: false },
+    user: {
+      id: expect.any(Number),
+      name: 'Ana',
+      email: 'ana@exemplo.com',
+      phone: '+5511987654321',
+      emailVerified: false,
+    },
   })
 
   const login = await post('login', { email: 'ANA@exemplo.com', password: ana.password })
@@ -288,4 +299,45 @@ it('limita os pedidos de troca de senha para o mesmo e-mail, com ou sem conta', 
   const forgot = () => post('password/forgot', { email: 'x@exemplo.com' })
   for (let i = 0; i < 5; i++) expect((await forgot()).statusCode).toBe(204)
   expect((await forgot()).statusCode).toBe(429)
+})
+
+it('exige telefone no cadastro', async () => {
+  const { phone, ...withoutPhone } = ana
+  for (const payload of [withoutPhone, { ...ana, phone: null }, { ...ana, phone: '98765-4321' }]) {
+    const response = await post('signup', payload)
+    expect(response.statusCode).toBe(400)
+    expect(response.json().code).toBe('VALIDATION_ERROR')
+  }
+  expect(await db.$count(users)).toBe(0)
+})
+
+it('conta antiga, sem telefone, continua funcionando e preenche depois', async () => {
+  const { customer, arena, court } = await createFixture()
+  const { headers } = customer
+  const current = await app.inject({ url: '/auth/me', headers })
+  expect(current.json().phone).toBeNull()
+  const booking = await app.inject({
+    method: 'POST',
+    url: `/arenas/${arena.id}/bookings`,
+    headers,
+    payload: {
+      courtId: court.id,
+      startsAt: `${nextWeek}T18:00:00Z`,
+      endsAt: `${nextWeek}T19:00:00Z`,
+    },
+  })
+  expect(booking.statusCode).toBe(201)
+
+  const change = (payload: object, auth = true) =>
+    app.inject({ method: 'PATCH', url: '/auth/me', headers: auth ? headers : {}, payload })
+  expect((await change({ phone: '11 3456-7890' }, false)).statusCode).toBe(401)
+  for (const payload of [{}, { phone: null }, { phone: '123' }]) {
+    expect((await change(payload)).statusCode).toBe(400)
+  }
+  const changed = await change({ phone: '11 3456-7890' })
+  expect(changed.statusCode).toBe(200)
+  expect(changed.json().phone).toBe('+551134567890')
+  expect((await app.inject({ url: '/auth/me', headers })).json().phone).toBe('+551134567890')
+  // Só a conta de quem pediu muda.
+  expect(await db.$count(users, eq(users.phone, '+551134567890'))).toBe(1)
 })

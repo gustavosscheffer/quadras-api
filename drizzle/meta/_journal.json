@@ -43,6 +43,13 @@
       "when": 1798562652912,
       "tag": "0005_aprovacao_de_arenas",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798563650197,
+      "tag": "0006_dados_de_cadastro",
+      "breakpoints": true
     }
   ]
 }

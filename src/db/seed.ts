@@ -21,7 +21,16 @@ const owner = { email: 'dona@exemplo.com', password: 'quadras123' }
 const created = await db.transaction(async (tx) => {
   const [arena] = await tx
     .insert(arenas)
-    .values({ name: 'Arena Exemplo', slug: 'arena-exemplo', status: 'approved' })
+    .values({
+      name: 'Arena Exemplo',
+      slug: 'arena-exemplo',
+      status: 'approved',
+      address: 'Avenida Exemplo, 100, Centro',
+      city: 'São Paulo',
+      state: 'SP',
+      phone: '+551130000000',
+      document: '11222333000181',
+    })
     .onConflictDoNothing()
     .returning()
   if (!arena) return false
@@ -53,6 +62,7 @@ const [user] = await db
   .values({
     name: 'Dona da Arena',
     email: owner.email,
+    phone: '+5511900000000',
     emailVerifiedAt: new Date(),
     passwordHash: await hashPassword(owner.password),
   })

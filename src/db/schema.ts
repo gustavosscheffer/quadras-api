@@ -23,6 +23,7 @@ export const users = pgTable('users', {
   email: text().notNull(),
   passwordHash: text('password_hash').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  phone: text(),
   platformAdmin: boolean('platform_admin').notNull().default(false),
 })
 
@@ -66,6 +67,11 @@ export const arenas = pgTable('arenas', {
   reviewedBy: bigint('reviewed_by', { mode: 'number' }),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   rejectionReason: text('rejection_reason'),
+  address: text(),
+  city: text(),
+  state: text(),
+  phone: text(),
+  document: text(),
 })
 
 export const memberRole = pgEnum('member_role', ['owner', 'manager', 'reception'])

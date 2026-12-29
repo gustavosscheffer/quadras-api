@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { bookings, courts } from '../src/db/schema.ts'
+import { bookings, courts, users } from '../src/db/schema.ts'
 import { bookingLimits } from '../src/modules/bookings/limits.ts'
 import { nextWeek, PRICE_PER_HOUR, setupApp } from './helpers.ts'
 
@@ -295,4 +296,35 @@ describe('cancelar', () => {
     expect((await cancel(customer, arena.id, id)).statusCode).toBe(403)
     expect((await cancel(owner, arena.id, id)).statusCode).toBe(200)
   })
+})
+
+it('só a equipe da arena vê o contato de quem reservou', async () => {
+  const { arena, otherArena, court, customer, owner, otherOwner } = await createFixture()
+  await db.update(users).set({ phone: '+5511987654321' }).where(eq(users.id, customer.id))
+  const created = await app.inject({
+    method: 'POST',
+    url: `/arenas/${arena.id}/bookings`,
+    headers: customer.headers,
+    payload: {
+      courtId: court.id,
+      startsAt: `${nextWeek}T18:00:00Z`,
+      endsAt: `${nextWeek}T19:00:00Z`,
+    },
+  })
+  const contact = (headers: Record<string, string>, arenaId = arena.id) =>
+    app.inject({ url: `/arenas/${arenaId}/bookings/${created.json().id}/contact`, headers })
+
+  const reception = await createUser('recepcao', { arenaId: arena.id, role: 'reception' })
+  for (const { headers } of [owner, reception]) {
+    const response = await contact(headers)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({ name: 'cliente', phone: '+5511987654321' })
+  }
+  expect((await contact({})).statusCode).toBe(401)
+  for (const { headers } of [customer, otherOwner]) {
+    expect((await contact(headers)).statusCode).toBe(403)
+  }
+  const elsewhere = await contact(otherOwner.headers, otherArena.id)
+  expect(elsewhere.statusCode).toBe(404)
+  expect(elsewhere.json().code).toBe('BOOKING_NOT_FOUND')
 })

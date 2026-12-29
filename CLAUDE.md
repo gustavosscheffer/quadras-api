@@ -26,9 +26,10 @@ pnpm lint                              # `pnpm format` corrige
 - `drizzle/*.sql`: fonte da verdade do banco. Tem constraints, FKs e tabelas que o código ainda não usa. Leia antes de criar um módulo.
 - `src/db/schema.ts`: só as tabelas que o código já usa, sem constraints nem FKs.
 - `src/auth.ts`: senha, sessão e permissões (`authenticate`, `assertRole`, `findRole`, `assertArenaVisible`, `authenticateAdmin`).
+- `src/contact.ts`: telefone, CPF ou CNPJ e estado. Valida e tira a pontuação antes de guardar.
 - `src/rate-limit.ts` e `src/email.ts`: limite de tentativas e envio por SMTP. Sem `SMTP_URL`, o e-mail sai no terminal.
 - `src/modules/<modulo>/routes.ts`: rotas e consultas do módulo. Schemas Zod ficam no mesmo arquivo ou, quando crescem, em `schemas.ts`.
-- `src/modules/arenas/routes.ts`: criação de arena. `src/modules/admin/routes.ts`: aprovação e administradores da plataforma.
+- `src/modules/arenas/routes.ts`: lista pública, criação e dados de cadastro da arena. `src/modules/admin/routes.ts`: aprovação e administradores da plataforma.
 - `src/db/make-admin.ts`: `pnpm db:make-admin <email>`, que cria o primeiro administrador.
 - `src/modules/bookings/limits.ts`: duração, antecedência, máximo de reservas ativas e intervalo dos horários livres.
 - `src/modules/bookings/pricing.ts`: confere o funcionamento e calcula o preço da reserva.
@@ -46,6 +47,9 @@ pnpm lint                              # `pnpm format` corrige
 - **Papéis:** `owner` cuida da equipe e das quadras, `manager` das quadras, dos horários, dos preços e do prazo de cancelamento, `reception` das reservas. Quem não é da equipe é cliente: reserva e cancela só as próprias locações. Rotas públicas não mostram quem reservou.
 - **Administrador da plataforma** (`users.platform_admin`) aprova e recusa arenas em `/admin`, com `authenticateAdmin`. Não é papel de arena e não dá permissão dentro de nenhuma. Nenhuma rota cria o primeiro.
 - **Arena não aprovada** (`arenas.status`) responde 404 para quem é de fora e não recebe reserva nem da equipe. Rota pública de arena começa por `assertArenaVisible`; `assertRole` e `findRole` já escondem. A aprovação não volta atrás: se isso mudar, `assertArenaApproved` passa a precisar de trava.
+- **Lista pública** (`GET /arenas`) mostra só arenas aprovadas, a qualquer pessoa, com colunas escolhidas uma a uma no `select`. Coluna nova em `arenas` não entra nela sem decisão.
+- **Dados pessoais.** O documento da arena só sai para o dono e para o administrador da plataforma, e o telefone do cliente só para ele e para a equipe da arena em que reservou. Nunca devolva `arenas` ou `users` sem um schema de `response` que deixe esses campos de fora.
+- **Telefone e dados de cadastro da arena** são obrigatórios para criar, mas podem estar vazios em contas e arenas antigas. O código que os lê trata `null`.
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
 - **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
 - **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).

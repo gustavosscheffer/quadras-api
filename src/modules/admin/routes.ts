@@ -6,6 +6,7 @@ import { arenaNotFound, authenticateAdmin, bearerAuth } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { arenaStatus, arenas, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
+import { registrationResponse } from '../arenas/routes.ts'
 
 const id = z.coerce.number().int().positive()
 const arenaParamsSchema = z.object({ arenaId: id })
@@ -20,6 +21,7 @@ const reviewedArenaSchema = z.object({
   rejectionReason: z.string().nullable(),
 })
 const listedArenaSchema = reviewedArenaSchema.extend({
+  ...registrationResponse.shape,
   timezone: z.string(),
   createdAt: z.iso.datetime(),
   createdBy: adminSchema.nullable().describe('Vazio nas arenas criadas antes da aprovação existir'),
@@ -33,7 +35,7 @@ export async function adminRoutes(instance: FastifyInstance, { db }: { db: Db })
     {
       schema: {
         tags: ['Administração'],
-        summary: 'Lista as arenas por situação, da mais antiga para a mais nova',
+        summary: 'Lista as arenas e os dados de cadastro, da mais antiga para a mais nova',
         security: bearerAuth,
         querystring: z.object({ status: status.default('pending') }),
         response: { 200: z.array(listedArenaSchema) },
