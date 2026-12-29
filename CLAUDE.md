@@ -31,6 +31,7 @@ pnpm lint                              # `pnpm format` corrige
 - `src/modules/bookings/limits.ts`: duração, antecedência, máximo de reservas ativas e intervalo dos horários livres.
 - `src/modules/bookings/pricing.ts`: confere o funcionamento e calcula o preço da reserva.
 - `src/modules/free-slots/routes.ts`: horários livres por dia, com as contas de `pricing.ts`.
+- `src/modules/cancellation-policy/routes.ts`: prazo de cada arena para o cliente cancelar.
 - `src/weekly.ts`: formato e validação das faixas semanais de `opening_hours` e `price_rules`.
 - `.github/workflows/ci.yml`: lint, typecheck e testes no GitHub.
 - `src/app.ts`: registro dos módulos e tratamento de erros.
@@ -40,12 +41,13 @@ pnpm lint                              # `pnpm format` corrige
 
 - **Isolamento por arena.** As rotas de negócio ficam em `/arenas/:arenaId/...`. Toda consulta a dado de uma arena filtra por `arenaId`, inclusive a busca por id. Um recurso de outra arena responde 404.
 - **Toda rota que grava exige login.** Comece por `authenticate(db, request)` e ponha `security: bearerAuth` no schema. Ação da equipe usa `assertRole(db, arenaId, user.id, [...])`. Sem login é 401, sem permissão ou sem e-mail confirmado é 403. `allowUnverified` é só para as rotas de `/auth`.
-- **Papéis:** `owner` cuida da equipe e das quadras, `manager` das quadras, dos horários e dos preços, `reception` das reservas. Quem não é da equipe é cliente: reserva e cancela só as próprias locações. Rotas públicas não mostram quem reservou.
+- **Papéis:** `owner` cuida da equipe e das quadras, `manager` das quadras, dos horários, dos preços e do prazo de cancelamento, `reception` das reservas. Quem não é da equipe é cliente: reserva e cancela só as próprias locações. Rotas públicas não mostram quem reservou.
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
 - **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
 - **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).
 - **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência nem de reservas ativas. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
 - **Funcionamento e preço** valem para toda locação, inclusive da equipe: sem horário ou sem preço em todo o período, a reserva é recusada. As rotas trocam a semana inteira, com a arena (horário) ou a quadra (preço) travada, porque o banco não impede faixas sobrepostas. O valor fica gravado na reserva e não muda depois.
+- **Cancelamento:** o cliente cancela até `arenas.cancellation_notice_hours` antes do início, e a equipe a qualquer momento. Todo código que cancela grava `canceled_at` e `canceled_by` junto com o status, com a reserva travada. Repetir o cancelamento não muda quem cancelou.
 - **Horários livres** seguem as regras de `POST /bookings`. Ao mudar uma regra de reserva, mude também `listFreeSlots`.
 - **Datas nos testes** de reserva são relativas a hoje (`nextWeek` em `test/helpers.ts`). Uma data fixa passa a falhar quando fica no passado.
 - **Dinheiro** é inteiro em centavos (`price_cents`).

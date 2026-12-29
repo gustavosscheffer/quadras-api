@@ -8,6 +8,7 @@ import { violatesConstraint } from '../../db/errors.ts'
 import { formatPeriod } from '../../db/period.ts'
 import { bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
+import { findNoticeHours } from '../cancellation-policy/routes.ts'
 import { bookingLimits } from './limits.ts'
 import { assertArenaOpen, calculatePrice } from './pricing.ts'
 import {
@@ -119,6 +120,8 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       schema: {
         tags: ['Reservas'],
         summary: 'Cancela uma reserva (quem reservou ou a equipe da arena)',
+        description:
+          'O cliente cancela até o prazo da arena, em `cancellation-policy`. A equipe cancela a qualquer momento.',
         security: bearerAuth,
         params: bookingParamsSchema,
         response: { 200: bookingSchema },
@@ -127,20 +130,30 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     async (request) => {
       const { arenaId, bookingId } = request.params
       const user = await authenticate(db, request)
+      const isStaff = (await findRole(db, arenaId, user.id)) !== null
       const isBooking = and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId))
 
-      const [booking] = await db.select().from(bookings).where(isBooking)
-      if (!booking) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
-      // Aula, bloqueio e torneio são da arena, então só a equipe cancela.
-      const isOwnRental = booking.kind === 'rental' && booking.bookedBy === user.id
-      if (!isOwnRental && !(await findRole(db, arenaId, user.id))) throw forbidden()
+      const canceled = await db.transaction(async (tx) => {
+        // Com a linha travada, dois cancelamentos simultâneos não trocam quem cancelou.
+        const [booking] = await tx.select().from(bookings).where(isBooking).for('no key update')
+        if (!booking) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
+        // Aula, bloqueio e torneio são da arena, então só a equipe cancela.
+        const isOwnRental = booking.kind === 'rental' && booking.bookedBy === user.id
+        if (!isOwnRental && !isStaff) throw forbidden()
+        // Repetir o pedido não é erro, nem depois do prazo.
+        if (booking.status === 'canceled') return booking
+        if (!isStaff) {
+          assertWithinNotice(booking.period.start, await findNoticeHours(tx, arenaId))
+        }
 
-      const [canceled] = await db
-        .update(bookings)
-        .set({ status: 'canceled' })
-        .where(isBooking)
-        .returning()
-      if (!canceled) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
+        const [updated] = await tx
+          .update(bookings)
+          .set({ status: 'canceled', canceledAt: new Date(), canceledBy: user.id })
+          .where(isBooking)
+          .returning()
+        if (!updated) throw new Error('UPDATE não devolveu a reserva')
+        return updated
+      })
       return toResponse(canceled)
     },
   )
@@ -159,6 +172,19 @@ function assertBookableStart(start: Date, isCustomer: boolean) {
       `Reserve com no máximo ${maxDaysAhead} dias de antecedência.`,
     )
   }
+}
+
+function assertWithinNotice(start: Date, noticeHours: number) {
+  if (Date.now() <= start.getTime() - noticeHours * 60 * 60 * 1000) return
+  const limit =
+    noticeHours === 0
+      ? 'o início'
+      : `${noticeHours} ${noticeHours === 1 ? 'hora' : 'horas'} antes do início`
+  throw new AppError(
+    422,
+    'CANCELLATION_TOO_LATE',
+    `O prazo para cancelar era até ${limit}. Fale com a arena.`,
+  )
 }
 
 async function assertBelowActiveLimit(

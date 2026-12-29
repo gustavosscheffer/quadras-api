@@ -41,11 +41,13 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 | Ação                                                   | Cliente | Recepção | Gerente | Dono |
 | ------------------------------------------------------ | ------- | -------- | ------- | ---- |
 | Ver quadras e horários ocupados (nem precisa de login) | sim     | sim      | sim     | sim  |
-| Reservar e cancelar as próprias reservas               | sim     | sim      | sim     | sim  |
+| Reservar e cancelar as próprias reservas               | sim (*) | sim      | sim     | sim  |
 | Cancelar qualquer reserva da arena                     |         | sim      | sim     | sim  |
-| Definir horário de funcionamento e preços              |         |          | sim     | sim  |
+| Definir horário, preços e prazo de cancelamento        |         |          | sim     | sim  |
 | Cadastrar quadra e ver a equipe                        |         |          | sim     | sim  |
 | Mudar a equipe                                         |         |          |         | sim  |
+
+(*) O cliente cancela até o [prazo da arena](#cancelamento).
 
 Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
@@ -89,6 +91,22 @@ dia pode ter mais de uma faixa:
   recusada, inclusive para a equipe. Para não cobrar, cadastre preço 0.
 - Uma reserva que passa por duas faixas de preço paga cada trecho pelo valor da sua faixa. O total
   vem em `priceCents`.
+
+## Cancelamento
+
+Cada arena define até quantas horas antes do início o cliente pode cancelar, em
+`PUT /arenas/:arenaId/cancellation-policy`:
+
+```json
+{ "noticeHours": 12 }
+```
+
+- Vai de 0 (até a hora de começar) a 720 (30 dias). A arena que não definir fica com 24.
+- Depois do prazo, o cliente recebe `CANCELLATION_TOO_LATE`. A equipe cancela a qualquer momento.
+- Vale o prazo do momento do cancelamento, inclusive para reservas feitas antes de ele mudar.
+- Quem reserva já dentro do prazo não consegue cancelar sozinho.
+- O banco guarda quem cancelou e quando (`canceled_by` e `canceled_at` em `bookings`). Nenhuma rota
+  mostra isso ainda.
 
 ## Horários livres
 

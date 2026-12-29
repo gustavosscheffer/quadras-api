@@ -29,6 +29,13 @@
       "when": 1798556781295,
       "tag": "0003_codigo_para_trocar_senha",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798559348926,
+      "tag": "0004_prazo_de_cancelamento",
+      "breakpoints": true
     }
   ]
 }

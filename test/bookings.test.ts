@@ -178,13 +178,14 @@ describe('limites', () => {
 
   it('limita as reservas ativas do cliente, e cancelar libera uma', async () => {
     const { arena, court, customer } = await createFixture()
-    const [first] = await fillLimit(customer, arena.id, court.id)
+    // A primeira começa em 24 horas, já no limite do prazo de cancelamento.
+    const last = (await fillLimit(customer, arena.id, court.id)).at(-1)
 
     const extra = await bookIn(customer, arena.id, court.id, 10 * DAY)
     expect(extra.statusCode).toBe(409)
     expect(extra.json().code).toBe('BOOKING_LIMIT_REACHED')
 
-    await cancel(customer, arena.id, first as number)
+    await cancel(customer, arena.id, last as number)
     expect((await bookIn(customer, arena.id, court.id, 10 * DAY)).statusCode).toBe(201)
   })
 

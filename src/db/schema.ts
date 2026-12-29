@@ -56,6 +56,7 @@ export const arenas = pgTable('arenas', {
   name: text().notNull(),
   slug: text().notNull(),
   timezone: text().notNull().default('America/Sao_Paulo'),
+  cancellationNoticeHours: integer('cancellation_notice_hours').notNull().default(24),
 })
 
 export const memberRole = pgEnum('member_role', ['owner', 'manager', 'reception'])
@@ -128,4 +129,6 @@ export const bookings = pgTable('bookings', {
   priceCents: integer('price_cents').notNull().default(0),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  canceledAt: timestamp('canceled_at', { withTimezone: true }),
+  canceledBy: bigint('canceled_by', { mode: 'number' }),
 })
