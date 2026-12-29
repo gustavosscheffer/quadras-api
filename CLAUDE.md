@@ -1,0 +1,52 @@
+# Quadras API
+
+API de estudo para arenas de tênis, beach tennis e futevôlei. Node 22.18+, TypeScript, Fastify 5, Zod 4, Drizzle, PostgreSQL 16 e Vitest.
+
+Escreva em português: respostas, comentários, nomes de teste, `summary` das rotas e mensagens de erro. Identificadores, tabelas, URLs e `code` de erro ficam em inglês.
+
+## Comandos
+
+```bash
+pnpm install                           # dependências
+pnpm db:up                             # Postgres no Docker, porta 5433
+pnpm db:migrate                        # aplica as migrations no banco de desenvolvimento
+pnpm dev                               # http://localhost:3333, documentação em /docs
+pnpm test                              # tudo
+pnpm exec vitest run test/bookings     # um arquivo
+pnpm typecheck
+pnpm lint                              # `pnpm format` corrige
+```
+
+- Todo teste precisa do banco no ar e de `TEST_DATABASE_URL` no `.env` (copie de `.env.example`), porque o setup global recria o banco `quadras_test`.
+- Uma mudança está pronta quando `pnpm test`, `pnpm typecheck` e `pnpm lint` passam. Se não der para rodar algum, diga qual.
+- O gerenciador de pacotes é o pnpm. Não use `npm install`, que recria o `package-lock.json`.
+
+## Onde fica cada coisa
+
+- `drizzle/*.sql`: fonte da verdade do banco. Tem constraints, FKs e tabelas que o código ainda não usa. Leia antes de criar um módulo.
+- `src/db/schema.ts`: só as tabelas que o código já usa, sem constraints nem FKs.
+- `src/auth.ts`: senha, sessão e permissões (`authenticate`, `assertRole`, `findRole`).
+- `src/rate-limit.ts` e `src/email.ts`: limite de tentativas e envio por SMTP. Sem `SMTP_URL`, o e-mail sai no terminal.
+- `src/modules/<modulo>/routes.ts`: rotas e consultas do módulo. Schemas Zod ficam no mesmo arquivo ou, quando crescem, em `schemas.ts`.
+- `src/app.ts`: registro dos módulos e tratamento de erros.
+- `test/helpers.ts`: `setupApp()` e `createFixture()`, com duas arenas de uma quadra e um dono cada, e um cliente. `createUser()` cria outras contas já logadas. `outbox` guarda os e-mails do teste.
+
+## Regras
+
+- **Isolamento por arena.** As rotas de negócio ficam em `/arenas/:arenaId/...`. Toda consulta a dado de uma arena filtra por `arenaId`, inclusive a busca por id. Um recurso de outra arena responde 404.
+- **Toda rota que grava exige login.** Comece por `authenticate(db, request)` e ponha `security: bearerAuth` no schema. Ação da equipe usa `assertRole(db, arenaId, user.id, [...])`. Sem login é 401, sem permissão ou sem e-mail confirmado é 403. `allowUnverified` é só para as rotas de `/auth`.
+- **Papéis:** `owner` cuida da equipe e das quadras, `manager` das quadras, `reception` das reservas. Quem não é da equipe é cliente: reserva e cancela só as próprias locações. Rotas públicas não mostram quem reservou.
+- **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
+- **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
+- **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).
+- **Dinheiro** é inteiro em centavos (`price_cents`).
+- **TypeScript roda direto no Node, sem build.** Importe com a extensão `.ts` e use `import type` para tipos. Não use `enum`, `namespace` nem propriedades de parâmetro no construtor.
+- **Testes usam banco real** e `app.inject`. Não faça mock do banco.
+- Comentários explicam o porquê, não o que a linha faz. Não crie camadas (repository, service) que o projeto ainda não tem.
+
+## Cuidados
+
+- Antes de publicar, siga "Antes de publicar" no `README.md`.
+- Rota nova que confere senha ou código, ou que envia e-mail, precisa de `hitRateLimit`.
+- Se a pasta não tiver `.git`, não há como desfazer. Avise antes de apagar ou reescrever arquivos.
+- Ao concluir algo da lista "Ainda não tem" do `README.md`, atualize a lista.

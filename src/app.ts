@@ -1,0 +1,69 @@
+import swagger from '@fastify/swagger'
+import swaggerUi from '@fastify/swagger-ui'
+import Fastify, { type FastifyError } from 'fastify'
+import {
+  hasZodFastifySchemaValidationErrors,
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod'
+import type { Db } from './db/client.ts'
+import type { SendEmail } from './email.ts'
+import { AppError } from './errors.ts'
+import { authRoutes } from './modules/auth/routes.ts'
+import { bookingRoutes } from './modules/bookings/routes.ts'
+import { courtRoutes } from './modules/courts/routes.ts'
+import { healthRoutes } from './modules/health/routes.ts'
+import { memberRoutes } from './modules/members/routes.ts'
+
+type Options = { db: Db; sendEmail: SendEmail; logLevel: string; trustProxy?: string }
+
+export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options) {
+  // Sem `trustProxy` o Fastify ignora X-Forwarded-For, que qualquer cliente pode inventar.
+  const app = Fastify({ logger: { level: logLevel }, trustProxy })
+  app.setValidatorCompiler(validatorCompiler)
+  app.setSerializerCompiler(serializerCompiler)
+
+  app.setNotFoundHandler((_request, reply) =>
+    reply.status(404).send({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' }),
+  )
+
+  app.setErrorHandler((error: FastifyError | AppError, request, reply) => {
+    if (error instanceof AppError) {
+      return reply
+        .status(error.status)
+        .headers(error.headers)
+        .send({ code: error.code, message: error.message })
+    }
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      return reply.status(400).send({
+        code: 'VALIDATION_ERROR',
+        message: 'Dados inválidos.',
+        issues: error.validation.map((v) => ({ path: v.instancePath, message: v.message })),
+      })
+    }
+    // Erros 4xx do próprio Fastify, como JSON malformado.
+    if (error.statusCode && error.statusCode < 500) {
+      return reply.status(error.statusCode).send({ code: error.code, message: error.message })
+    }
+    request.log.error(error)
+    return reply.status(500).send({ code: 'INTERNAL_ERROR', message: 'Erro interno.' })
+  })
+
+  await app.register(swagger, {
+    openapi: {
+      info: { title: 'Quadras API', version: '0.1.0' },
+      components: { securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer' } } },
+    },
+    transform: jsonSchemaTransform,
+  })
+  await app.register(swaggerUi, { routePrefix: '/docs' })
+
+  await app.register(healthRoutes, { db })
+  await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
+  await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })
+  await app.register(courtRoutes, { db, prefix: '/arenas/:arenaId/courts' })
+  await app.register(bookingRoutes, { db, prefix: '/arenas/:arenaId/bookings' })
+
+  return app
+}

@@ -1,0 +1,149 @@
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import type { ZodTypeProvider } from 'fastify-type-provider-zod'
+import { z } from 'zod'
+import { authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
+import type { Db } from '../../db/client.ts'
+import { violatesConstraint } from '../../db/errors.ts'
+import { formatPeriod } from '../../db/period.ts'
+import { bookings, courts } from '../../db/schema.ts'
+import { AppError } from '../../errors.ts'
+import {
+  arenaParamsSchema,
+  bookingParamsSchema,
+  bookingSchema,
+  createBookingSchema,
+  listBookingsQuerySchema,
+} from './schemas.ts'
+
+export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db }) {
+  const app = instance.withTypeProvider<ZodTypeProvider>()
+
+  app.post(
+    '/',
+    {
+      schema: {
+        tags: ['Reservas'],
+        summary: 'Cria uma reserva no nome de quem está logado',
+        security: bearerAuth,
+        params: arenaParamsSchema,
+        body: createBookingSchema,
+        response: { 201: bookingSchema },
+      },
+    },
+    async (request, reply) => {
+      const { arenaId } = request.params
+      const { courtId, startsAt, endsAt } = request.body
+      const user = await authenticate(db, request)
+      const period = { start: new Date(startsAt), end: new Date(endsAt) }
+
+      try {
+        const created = await db.transaction(async (tx) => {
+          // Uma reserva por vez em cada quadra: inserts simultâneos que se sobrepõem
+          // podem entrar em deadlock na constraint EXCLUDE e virar erro 500.
+          const [court] = await tx
+            .select({ id: courts.id })
+            .from(courts)
+            .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
+            .for('no key update')
+          if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+
+          const [booking] = await tx
+            .insert(bookings)
+            .values({
+              arenaId,
+              courtId,
+              kind: 'rental',
+              status: 'confirmed',
+              period,
+              bookedBy: user.id,
+            })
+            .returning()
+          if (!booking) throw new Error('INSERT não devolveu a reserva')
+          return booking
+        })
+        return reply.status(201).send(toResponse(created))
+      } catch (error) {
+        // Deixar o banco decidir evita a corrida entre "verificar" e "inserir".
+        if (violatesConstraint(error, 'bookings_no_overlap')) {
+          throw new AppError(409, 'BOOKING_CONFLICT', 'Esse horário já está reservado.')
+        }
+        throw error
+      }
+    },
+  )
+
+  app.get(
+    '/',
+    {
+      schema: {
+        tags: ['Reservas'],
+        summary: 'Lista as reservas ativas que tocam o intervalo',
+        params: arenaParamsSchema,
+        querystring: listBookingsQuerySchema,
+        response: { 200: z.array(bookingSchema) },
+      },
+    },
+    async (request) => {
+      const { arenaId } = request.params
+      const { from, to, courtId } = request.query
+      const interval = formatPeriod({ start: new Date(from), end: new Date(to) })
+
+      const rows = await db
+        .select()
+        .from(bookings)
+        .where(
+          and(
+            eq(bookings.arenaId, arenaId),
+            courtId === undefined ? undefined : eq(bookings.courtId, courtId),
+            inArray(bookings.status, ['pending', 'confirmed']),
+            sql`${bookings.period} && ${interval}::tstzrange`,
+          ),
+        )
+        .orderBy(asc(sql`lower(${bookings.period})`), asc(bookings.id))
+      return rows.map(toResponse)
+    },
+  )
+
+  app.post(
+    '/:bookingId/cancel',
+    {
+      schema: {
+        tags: ['Reservas'],
+        summary: 'Cancela uma reserva (quem reservou ou a equipe da arena)',
+        security: bearerAuth,
+        params: bookingParamsSchema,
+        response: { 200: bookingSchema },
+      },
+    },
+    async (request) => {
+      const { arenaId, bookingId } = request.params
+      const user = await authenticate(db, request)
+      const isBooking = and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId))
+
+      const [booking] = await db.select().from(bookings).where(isBooking)
+      if (!booking) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
+      // Aula, bloqueio e torneio são da arena, então só a equipe cancela.
+      const isOwnRental = booking.kind === 'rental' && booking.bookedBy === user.id
+      if (!isOwnRental && !(await findRole(db, arenaId, user.id))) throw forbidden()
+
+      const [canceled] = await db
+        .update(bookings)
+        .set({ status: 'canceled' })
+        .where(isBooking)
+        .returning()
+      if (!canceled) throw new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
+      return toResponse(canceled)
+    },
+  )
+}
+
+function toResponse({ id, courtId, status, period }: typeof bookings.$inferSelect) {
+  return {
+    id,
+    courtId,
+    status,
+    startsAt: period.start.toISOString(),
+    endsAt: period.end.toISOString(),
+  }
+}

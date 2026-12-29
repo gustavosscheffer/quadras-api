@@ -1,0 +1,407 @@
+import { randomInt } from 'node:crypto'
+import { and, asc, eq, gt, isNull, lt, sql } from 'drizzle-orm'
+import type { FastifyInstance } from 'fastify'
+import type { ZodTypeProvider } from 'fastify-type-provider-zod'
+import { z } from 'zod'
+import {
+  authenticate,
+  bearerAuth,
+  createSession,
+  hashPassword,
+  verifyPassword,
+} from '../../auth.ts'
+import type { Db } from '../../db/client.ts'
+import { violatesConstraint } from '../../db/errors.ts'
+import {
+  arenaMembers,
+  arenas,
+  type emailCodePurpose,
+  emailCodes,
+  memberRole,
+  sessions,
+  users,
+} from '../../db/schema.ts'
+import type { SendEmail } from '../../email.ts'
+import { AppError } from '../../errors.ts'
+import { hitRateLimit, refundRateLimit } from '../../rate-limit.ts'
+
+const CODE_MINUTES = 15
+const CODE_ATTEMPTS = 5
+
+// Por IP o limite é folgado porque os clientes de uma arena dividem o mesmo Wi-Fi.
+const limits = {
+  signupByIp: (ip: string) => ({ key: `signup:ip:${ip}`, max: 20, minutes: 60 }),
+  loginByIp: (ip: string) => ({ key: `login:ip:${ip}`, max: 20, minutes: 15 }),
+  // Pega quem tenta a mesma conta a partir de vários IPs.
+  loginByEmail: (email: string) => ({ key: `login:email:${email}`, max: 50, minutes: 15 }),
+  codeByEmail: (email: string) => ({ key: `code:email:${email}`, max: 5, minutes: 60 }),
+  resetByIp: (ip: string) => ({ key: `reset:ip:${ip}`, max: 20, minutes: 60 }),
+  resetByEmail: (email: string) => ({ key: `reset:email:${email}`, max: 5, minutes: 60 }),
+}
+
+const email = z.string().trim().toLowerCase().pipe(z.email().max(254))
+
+const newPassword = z.string().min(8).max(128)
+
+const signupSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  email,
+  password: newPassword,
+})
+const loginSchema = z.object({ email, password: z.string().min(1).max(128) })
+
+const verifyEmailSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/),
+})
+
+const forgotPasswordSchema = z.object({ email })
+const resetPasswordSchema = z.object({
+  email,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{8}$/),
+  password: newPassword,
+})
+
+const userSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string(),
+  emailVerified: z.boolean(),
+})
+const sessionSchema = z.object({
+  token: z.string(),
+  expiresAt: z.iso.datetime(),
+  user: userSchema,
+})
+const meSchema = userSchema.extend({
+  arenas: z.array(
+    z.object({ id: z.number(), name: z.string(), role: z.enum(memberRole.enumValues) }),
+  ),
+})
+
+export async function authRoutes(
+  instance: FastifyInstance,
+  { db, sendEmail }: { db: Db; sendEmail: SendEmail },
+) {
+  const app = instance.withTypeProvider<ZodTypeProvider>()
+
+  // Conferido quando o e-mail não existe, para a resposta demorar o mesmo e não
+  // revelar quais e-mails têm conta.
+  const unknownUserHash = await hashPassword('')
+
+  app.post(
+    '/signup',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Cria uma conta e envia o código de confirmação',
+        body: signupSchema,
+        response: { 201: sessionSchema },
+      },
+    },
+    async (request, reply) => {
+      const { name, email, password } = request.body
+      await hitRateLimit(db, limits.signupByIp(request.ip))
+      await hitRateLimit(db, limits.codeByEmail(email))
+      const passwordHash = await hashPassword(password)
+      const { code, ...newCode } = await generateCode('verify_email')
+      try {
+        const created = await db.transaction(async (tx) => {
+          // Um cadastro não confirmado não segura o e-mail: o dono de verdade pode
+          // recomeçar, e a senha e as sessões de quem cadastrou antes somem junto.
+          await tx
+            .delete(users)
+            .where(and(eq(sql`lower(${users.email})`, email), isNull(users.emailVerifiedAt)))
+          const [user] = await tx.insert(users).values({ name, email, passwordHash }).returning()
+          if (!user) throw new Error('INSERT não devolveu a conta')
+          await tx.insert(emailCodes).values({ userId: user.id, ...newCode })
+          return { ...(await createSession(tx, user.id)), user: { ...user, emailVerified: false } }
+        })
+        // A conta já existe: se o envio falhar, a pessoa pede outro código.
+        await sendEmail(codeEmail(email, code)).catch((error) => request.log.error(error))
+        return reply.status(201).send(created)
+      } catch (error) {
+        if (violatesConstraint(error, 'users_email_key')) {
+          throw new AppError(409, 'EMAIL_TAKEN', 'Já existe uma conta com esse e-mail.')
+        }
+        throw error
+      }
+    },
+  )
+
+  app.post(
+    '/login',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Entra na conta',
+        body: loginSchema,
+        response: { 200: sessionSchema },
+      },
+    },
+    async (request) => {
+      const { email, password } = request.body
+      const attempts = [limits.loginByIp(request.ip), limits.loginByEmail(email)]
+      for (const limit of attempts) await hitRateLimit(db, limit)
+
+      const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(sql`lower(${users.email})`, email))
+      const valid = await verifyPassword(password, user?.passwordHash ?? unknownUserHash)
+      if (!user || !valid) {
+        throw new AppError(401, 'INVALID_CREDENTIALS', 'E-mail ou senha incorretos.')
+      }
+      for (const { key } of attempts) await refundRateLimit(db, key)
+      return {
+        ...(await createSession(db, user.id)),
+        user: { ...user, emailVerified: user.emailVerifiedAt !== null },
+      }
+    },
+  )
+
+  app.post(
+    '/verify-email',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Confirma o e-mail com o código recebido',
+        // Exigir a sessão de quem se cadastrou impede que o dono do e-mail confirme,
+        // sem perceber, uma conta com a senha de outra pessoa.
+        security: bearerAuth,
+        body: verifyEmailSchema,
+        response: { 200: userSchema },
+      },
+    },
+    async (request) => {
+      const user = await authenticate(db, request, { allowUnverified: true })
+      if (user.emailVerified) return user
+
+      const codeHash = await spendCodeAttempt(db, user.id, 'verify_email')
+      if (!codeHash || !(await verifyPassword(request.body.code, codeHash))) throw invalidCode()
+
+      await db.transaction(async (tx) => {
+        await tx.update(users).set({ emailVerifiedAt: sql`now()` }).where(eq(users.id, user.id))
+        await tx.delete(emailCodes).where(isCode(user.id, 'verify_email'))
+      })
+      return { ...user, emailVerified: true }
+    },
+  )
+
+  app.post(
+    '/verify-email/resend',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Envia outro código de confirmação',
+        security: bearerAuth,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const user = await authenticate(db, request, { allowUnverified: true })
+      if (user.emailVerified) {
+        throw new AppError(409, 'ALREADY_VERIFIED', 'Seu e-mail já está confirmado.')
+      }
+      await hitRateLimit(db, limits.codeByEmail(user.email))
+
+      const { code, ...newCode } = await generateCode('verify_email')
+      await replaceCode(db, user.id, newCode)
+      try {
+        await sendEmail(codeEmail(user.email, code))
+      } catch (error) {
+        request.log.error(error)
+        throw new AppError(
+          502,
+          'EMAIL_NOT_SENT',
+          'Não foi possível enviar o e-mail. Tente de novo.',
+        )
+      }
+      return reply.status(204).send(null)
+    },
+  )
+
+  app.post(
+    '/password/forgot',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Envia um código para trocar a senha, se o e-mail tiver conta',
+        body: forgotPasswordSchema,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { email } = request.body
+      await hitRateLimit(db, limits.resetByIp(request.ip))
+      await hitRateLimit(db, limits.resetByEmail(email))
+
+      const { code, ...newCode } = await generateCode('reset_password')
+      const [user] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(sql`lower(${users.email})`, email))
+      if (user) {
+        await replaceCode(db, user.id, newCode)
+        // Sem `await`, e com a falha só no log: a demora ou o erro do envio revelaria
+        // que o e-mail tem conta.
+        sendEmail(resetEmail(email, code)).catch((error) => request.log.error(error))
+      }
+      return reply.status(204).send(null)
+    },
+  )
+
+  app.post(
+    '/password/reset',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Troca a senha com o código recebido, sai dos outros aparelhos e entra na conta',
+        body: resetPasswordSchema,
+        response: { 200: sessionSchema },
+      },
+    },
+    async (request) => {
+      const { email, code, password } = request.body
+      await hitRateLimit(db, limits.resetByIp(request.ip))
+
+      const [found] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(sql`lower(${users.email})`, email))
+      const codeHash = found && (await spendCodeAttempt(db, found.id, 'reset_password'))
+      const valid = await verifyPassword(code, codeHash ?? unknownUserHash)
+      if (!codeHash || !valid) throw invalidCode()
+
+      const passwordHash = await hashPassword(password)
+      return db.transaction(async (tx) => {
+        // Apagar primeiro garante que o código só serve uma vez, mesmo com pedidos simultâneos.
+        const [used] = await tx
+          .delete(emailCodes)
+          .where(and(isCode(found.id, 'reset_password'), eq(emailCodes.codeHash, codeHash)))
+          .returning()
+        if (!used) throw invalidCode()
+
+        // Receber o código também prova que o e-mail é da pessoa.
+        const [user] = await tx
+          .update(users)
+          .set({ passwordHash, emailVerifiedAt: sql`coalesce(${users.emailVerifiedAt}, now())` })
+          .where(eq(users.id, found.id))
+          .returning()
+        if (!user) throw invalidCode()
+        await tx.delete(emailCodes).where(eq(emailCodes.userId, user.id))
+        await tx.delete(sessions).where(eq(sessions.userId, user.id))
+        return { ...(await createSession(tx, user.id)), user: { ...user, emailVerified: true } }
+      })
+    },
+  )
+
+  app.post(
+    '/logout',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Sai da conta neste aparelho',
+        security: bearerAuth,
+        response: { 204: z.null() },
+      },
+    },
+    async (request, reply) => {
+      const { tokenHash } = await authenticate(db, request, { allowUnverified: true })
+      await db.delete(sessions).where(eq(sessions.tokenHash, tokenHash))
+      return reply.status(204).send(null)
+    },
+  )
+
+  app.get(
+    '/me',
+    {
+      schema: {
+        tags: ['Conta'],
+        summary: 'Mostra quem está logado e as arenas em que trabalha',
+        security: bearerAuth,
+        response: { 200: meSchema },
+      },
+    },
+    async (request) => {
+      const user = await authenticate(db, request, { allowUnverified: true })
+      const rows = await db
+        .select({ id: arenas.id, name: arenas.name, role: arenaMembers.role })
+        .from(arenaMembers)
+        .innerJoin(arenas, eq(arenas.id, arenaMembers.arenaId))
+        .where(eq(arenaMembers.userId, user.id))
+        .orderBy(asc(arenas.name), asc(arenas.id))
+      return { ...user, arenas: rows }
+    },
+  )
+}
+
+type Purpose = (typeof emailCodePurpose.enumValues)[number]
+
+const CODE_DIGITS: Record<Purpose, number> = {
+  verify_email: 6,
+  // Mais longo porque acertar este código dá acesso à conta de outra pessoa.
+  reset_password: 8,
+}
+
+/** O código é curto e fácil de testar por força bruta: guarde só um hash lento, como o da senha. */
+async function generateCode(purpose: Purpose) {
+  const digits = CODE_DIGITS[purpose]
+  const code = String(randomInt(10 ** digits)).padStart(digits, '0')
+  const expiresAt = new Date(Date.now() + CODE_MINUTES * 60 * 1000)
+  return { code, purpose, codeHash: await hashPassword(code), expiresAt }
+}
+
+type NewCode = { purpose: Purpose; codeHash: string; expiresAt: Date }
+
+async function replaceCode(db: Db, userId: number, newCode: NewCode) {
+  await db
+    .insert(emailCodes)
+    .values({ userId, ...newCode })
+    .onConflictDoUpdate({
+      target: [emailCodes.userId, emailCodes.purpose],
+      set: { ...newCode, attempts: 0 },
+    })
+}
+
+const isCode = (userId: number, purpose: Purpose) =>
+  and(eq(emailCodes.userId, userId), eq(emailCodes.purpose, purpose))
+
+/**
+ * Gasta uma tentativa e devolve o hash a conferir, se ainda há código válido.
+ * Gastar antes de conferir impede que pedidos simultâneos passem do limite.
+ */
+async function spendCodeAttempt(db: Db, userId: number, purpose: Purpose) {
+  const [current] = await db
+    .update(emailCodes)
+    .set({ attempts: sql`${emailCodes.attempts} + 1` })
+    .where(
+      and(
+        isCode(userId, purpose),
+        lt(emailCodes.attempts, CODE_ATTEMPTS),
+        gt(emailCodes.expiresAt, sql`now()`),
+      ),
+    )
+    .returning()
+  return current?.codeHash
+}
+
+const invalidCode = () =>
+  new AppError(422, 'INVALID_CODE', 'Código errado ou vencido. Confira ou peça outro.')
+
+const codeEmail = (to: string, code: string) => ({
+  to,
+  subject: 'Confirme seu e-mail',
+  text: `Seu código de confirmação é ${code}. Ele vale por ${CODE_MINUTES} minutos.\n\nSe você não criou uma conta, ignore este e-mail.`,
+})
+
+const resetEmail = (to: string, code: string) => ({
+  to,
+  subject: 'Troque sua senha',
+  text: `Seu código para trocar a senha é ${code}. Ele vale por ${CODE_MINUTES} minutos.\n\nNão passe este código para ninguém. Se você não pediu para trocar a senha, ignore este e-mail.`,
+})

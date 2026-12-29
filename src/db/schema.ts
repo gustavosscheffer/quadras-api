@@ -1,0 +1,113 @@
+// Tabelas que o código já usa. A estrutura completa do banco (constraints, FKs
+// compostas e demais tabelas) está nas migrations em SQL, dentro de /drizzle.
+// Ao começar um módulo novo, declare aqui as tabelas dele.
+import {
+  bigint,
+  boolean,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core'
+import { period } from './period.ts'
+
+const id = () => bigint({ mode: 'number' }).primaryKey().generatedAlwaysAsIdentity()
+
+export const users = pgTable('users', {
+  id: id(),
+  name: text().notNull(),
+  email: text().notNull(),
+  passwordHash: text('password_hash').notNull(),
+  emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+})
+
+export const emailCodePurpose = pgEnum('email_code_purpose', ['verify_email', 'reset_password'])
+
+export const emailCodes = pgTable(
+  'email_codes',
+  {
+    userId: bigint('user_id', { mode: 'number' }).notNull(),
+    purpose: emailCodePurpose().notNull(),
+    codeHash: text('code_hash').notNull(),
+    attempts: smallint().notNull().default(0),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.purpose] })],
+)
+
+export const rateLimits = pgTable('rate_limits', {
+  key: text().primaryKey(),
+  hits: integer().notNull(),
+  resetsAt: timestamp('resets_at', { withTimezone: true }).notNull(),
+})
+
+export const sessions = pgTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: bigint('user_id', { mode: 'number' }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
+export const arenas = pgTable('arenas', {
+  id: id(),
+  name: text().notNull(),
+  slug: text().notNull(),
+  timezone: text().notNull().default('America/Sao_Paulo'),
+})
+
+export const memberRole = pgEnum('member_role', ['owner', 'manager', 'reception'])
+
+export const arenaMembers = pgTable(
+  'arena_members',
+  {
+    arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+    userId: bigint('user_id', { mode: 'number' }).notNull(),
+    role: memberRole().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.arenaId, t.userId] })],
+)
+
+export const sports = pgTable('sports', {
+  id: smallint().primaryKey().generatedAlwaysAsIdentity(),
+  name: text().notNull(),
+})
+
+export const courts = pgTable('courts', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  name: text().notNull(),
+  covered: boolean().notNull().default(false),
+  active: boolean().notNull().default(true),
+})
+
+export const courtSports = pgTable(
+  'court_sports',
+  {
+    courtId: bigint('court_id', { mode: 'number' }).notNull(),
+    sportId: smallint('sport_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.courtId, t.sportId] })],
+)
+
+export const bookingKind = pgEnum('booking_kind', ['rental', 'class', 'block', 'tournament'])
+export const bookingStatus = pgEnum('booking_status', [
+  'pending',
+  'confirmed',
+  'canceled',
+  'expired',
+])
+
+export const bookings = pgTable('bookings', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  courtId: bigint('court_id', { mode: 'number' }).notNull(),
+  kind: bookingKind().notNull(),
+  status: bookingStatus().notNull().default('pending'),
+  period: period().notNull(),
+  bookedBy: bigint('booked_by', { mode: 'number' }),
+  priceCents: integer('price_cents').notNull().default(0),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
