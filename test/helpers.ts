@@ -6,6 +6,9 @@ import { createDb } from '../src/db/client.ts'
 import { arenaMembers, arenas, courts, sports, users } from '../src/db/schema.ts'
 import type { Email } from '../src/email.ts'
 
+/** Data (AAAA-MM-DD) daqui a uma semana: sempre futura e dentro da antecedência permitida. */
+export const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
 /** Sobe a aplicação contra o banco de teste, que é limpo antes de cada teste. */
 export async function setupApp() {
   const { db, close } = createDb(process.env.TEST_DATABASE_URL as string)

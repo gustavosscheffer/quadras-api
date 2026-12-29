@@ -47,6 +47,18 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 
 Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
+## Limites de reserva
+
+| Regra                          | Cliente          | Equipe da arena  |
+| ------------------------------ | ---------------- | ---------------- |
+| Duração                        | 30 min a 3 horas | 30 min a 3 horas |
+| Horário que já passou          | não              | não              |
+| Antecedência máxima            | 30 dias          | sem limite       |
+| Reservas ativas ao mesmo tempo | 3 por arena      | sem limite       |
+
+Uma reserva deixa de contar como ativa quando termina ou é cancelada. Os valores ficam em
+`src/modules/bookings/limits.ts` e valem para todas as arenas.
+
 ## Testes
 
 ```bash
@@ -57,6 +69,9 @@ pnpm vitest test/bookings   # só reservas, reexecutando a cada mudança
 ```
 
 Os testes usam um banco próprio (`quadras_test`), recriado a cada execução.
+
+O GitHub Actions roda lint, typecheck e testes a cada push na `main` e em cada pull request
+(`.github/workflows/ci.yml`).
 
 ## Estrutura
 

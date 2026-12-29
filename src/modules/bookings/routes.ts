@@ -6,8 +6,9 @@ import { authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
 import { formatPeriod } from '../../db/period.ts'
-import { bookings, courts } from '../../db/schema.ts'
+import { bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
+import { bookingLimits } from './limits.ts'
 import {
   arenaParamsSchema,
   bookingParamsSchema,
@@ -36,6 +37,8 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const { courtId, startsAt, endsAt } = request.body
       const user = await authenticate(db, request)
       const period = { start: new Date(startsAt), end: new Date(endsAt) }
+      const isCustomer = (await findRole(db, arenaId, user.id)) === null
+      assertBookableStart(period.start, isCustomer)
 
       try {
         const created = await db.transaction(async (tx) => {
@@ -47,6 +50,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
             .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
             .for('no key update')
           if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+          if (isCustomer) await assertBelowActiveLimit(tx, arenaId, user.id)
 
           const [booking] = await tx
             .insert(bookings)
@@ -136,6 +140,50 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       return toResponse(canceled)
     },
   )
+}
+
+function assertBookableStart(start: Date, isCustomer: boolean) {
+  const now = Date.now()
+  if (start.getTime() < now) {
+    throw new AppError(422, 'BOOKING_IN_PAST', 'Esse horário já passou.')
+  }
+  const { maxDaysAhead } = bookingLimits
+  if (isCustomer && start.getTime() > now + maxDaysAhead * 24 * 60 * 60 * 1000) {
+    throw new AppError(
+      422,
+      'BOOKING_TOO_FAR_AHEAD',
+      `Reserve com no máximo ${maxDaysAhead} dias de antecedência.`,
+    )
+  }
+}
+
+async function assertBelowActiveLimit(
+  tx: Pick<Db, 'select' | '$count'>,
+  arenaId: number,
+  userId: number,
+) {
+  // Sem esta trava, reservas simultâneas em quadras diferentes contariam o mesmo total e
+  // passariam do limite. Vem sempre depois da trava da quadra, para não haver deadlock.
+  await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for('no key update')
+
+  const active = await tx.$count(
+    bookings,
+    and(
+      eq(bookings.arenaId, arenaId),
+      eq(bookings.bookedBy, userId),
+      eq(bookings.kind, 'rental'),
+      inArray(bookings.status, ['pending', 'confirmed']),
+      sql`upper(${bookings.period}) > now()`,
+    ),
+  )
+  const { maxActivePerCustomer } = bookingLimits
+  if (active >= maxActivePerCustomer) {
+    throw new AppError(
+      409,
+      'BOOKING_LIMIT_REACHED',
+      `Você já tem ${maxActivePerCustomer} reservas ativas nesta arena.`,
+    )
+  }
 }
 
 function toResponse({ id, courtId, status, period }: typeof bookings.$inferSelect) {

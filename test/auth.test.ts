@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { expect, it } from 'vitest'
 import { emailCodes, rateLimits, sessions, users } from '../src/db/schema.ts'
-import { setupApp } from './helpers.ts'
+import { nextWeek, setupApp } from './helpers.ts'
 
 const { app, db, outbox, createFixture } = await setupApp()
 
@@ -110,8 +110,8 @@ it('confirma o e-mail com o código enviado', async () => {
       headers: { authorization: `Bearer ${token}` },
       payload: {
         courtId: court.id,
-        startsAt: '2027-01-05T18:00:00-03:00',
-        endsAt: '2027-01-05T19:00:00-03:00',
+        startsAt: `${nextWeek}T18:00:00-03:00`,
+        endsAt: `${nextWeek}T19:00:00-03:00`,
       },
     })
   expect(outbox).toHaveLength(1)

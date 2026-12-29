@@ -28,6 +28,8 @@ pnpm lint                              # `pnpm format` corrige
 - `src/auth.ts`: senha, sessão e permissões (`authenticate`, `assertRole`, `findRole`).
 - `src/rate-limit.ts` e `src/email.ts`: limite de tentativas e envio por SMTP. Sem `SMTP_URL`, o e-mail sai no terminal.
 - `src/modules/<modulo>/routes.ts`: rotas e consultas do módulo. Schemas Zod ficam no mesmo arquivo ou, quando crescem, em `schemas.ts`.
+- `src/modules/bookings/limits.ts`: duração, antecedência e máximo de reservas ativas.
+- `.github/workflows/ci.yml`: lint, typecheck e testes no GitHub.
 - `src/app.ts`: registro dos módulos e tratamento de erros.
 - `test/helpers.ts`: `setupApp()` e `createFixture()`, com duas arenas de uma quadra e um dono cada, e um cliente. `createUser()` cria outras contas já logadas. `outbox` guarda os e-mails do teste.
 
@@ -39,6 +41,8 @@ pnpm lint                              # `pnpm format` corrige
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
 - **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
 - **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).
+- **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência nem de reservas ativas. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
+- **Datas nos testes** de reserva são relativas a hoje (`nextWeek` em `test/helpers.ts`). Uma data fixa passa a falhar quando fica no passado.
 - **Dinheiro** é inteiro em centavos (`price_cents`).
 - **TypeScript roda direto no Node, sem build.** Importe com a extensão `.ts` e use `import type` para tipos. Não use `enum`, `namespace` nem propriedades de parâmetro no construtor.
 - **Testes usam banco real** e `app.inject`. Não faça mock do banco.

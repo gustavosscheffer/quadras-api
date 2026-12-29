@@ -1,6 +1,7 @@
 // Contrato da API de reservas. Os testes em test/bookings.test.ts seguem estes formatos.
 import { z } from 'zod'
 import { bookingStatus } from '../../db/schema.ts'
+import { bookingLimits } from './limits.ts'
 
 const id = z.coerce.number().int().positive()
 const dateTime = z.iso.datetime({ offset: true }) // exige fuso: 2027-01-05T18:00:00-03:00
@@ -13,7 +14,18 @@ export const createBookingSchema = z
   .refine((b) => new Date(b.endsAt) > new Date(b.startsAt), {
     path: ['endsAt'],
     message: 'O fim precisa ser depois do início.',
+    abort: true,
   })
+  .refine(
+    (b) => {
+      const minutes = (Date.parse(b.endsAt) - Date.parse(b.startsAt)) / 60_000
+      return minutes >= bookingLimits.minMinutes && minutes <= bookingLimits.maxMinutes
+    },
+    {
+      path: ['endsAt'],
+      message: `A reserva precisa ter de ${bookingLimits.minMinutes} a ${bookingLimits.maxMinutes} minutos.`,
+    },
+  )
 
 export const listBookingsQuerySchema = z
   .object({ from: dateTime, to: dateTime, courtId: id.optional() })
