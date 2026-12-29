@@ -7,3 +7,6 @@ export const bookingLimits = {
   /** Reservas do cliente na arena que ainda não terminaram. A equipe não tem esse limite. */
   maxActivePerCustomer: 3,
 }
+
+/** De quantos em quantos minutos a lista de horários livres sugere um início. */
+export const slotStepMinutes = 30

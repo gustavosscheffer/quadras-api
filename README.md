@@ -90,6 +90,18 @@ dia pode ter mais de uma faixa:
 - Uma reserva que passa por duas faixas de preço paga cada trecho pelo valor da sua faixa. O total
   vem em `priceCents`.
 
+## Horários livres
+
+`GET /arenas/:arenaId/free-slots?date=2027-01-05&minutes=90` mostra o que pode ser reservado no dia, por
+quadra, com o preço de cada horário. Não precisa de login.
+
+- `date` é o dia em que o horário começa, no fuso da arena.
+- `minutes` é a duração, de 30 a 180. Sem ele, vale 60.
+- `courtId` mostra uma quadra só.
+- Os inícios vão de 30 em 30 minutos, então 18h-19h e 18h30-19h30 podem aparecer juntos.
+- Além de 30 dias, a lista vem vazia. A equipe da arena, se mandar o token, vê qualquer data.
+- Quem já tem 3 reservas ativas vê os horários, mas a reserva é recusada.
+
 ## Testes
 
 ```bash

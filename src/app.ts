@@ -13,6 +13,7 @@ import { AppError } from './errors.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import { bookingRoutes } from './modules/bookings/routes.ts'
 import { courtRoutes } from './modules/courts/routes.ts'
+import { freeSlotRoutes } from './modules/free-slots/routes.ts'
 import { healthRoutes } from './modules/health/routes.ts'
 import { memberRoutes } from './modules/members/routes.ts'
 import { openingHoursRoutes } from './modules/opening-hours/routes.ts'
@@ -67,6 +68,7 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options)
   await app.register(openingHoursRoutes, { db, prefix: '/arenas/:arenaId/opening-hours' })
   await app.register(courtRoutes, { db, prefix: '/arenas/:arenaId/courts' })
   await app.register(priceRoutes, { db, prefix: '/arenas/:arenaId/courts/:courtId/prices' })
+  await app.register(freeSlotRoutes, { db, prefix: '/arenas/:arenaId/free-slots' })
   await app.register(bookingRoutes, { db, prefix: '/arenas/:arenaId/bookings' })
 
   return app
