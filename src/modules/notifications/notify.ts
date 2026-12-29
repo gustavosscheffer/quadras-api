@@ -127,23 +127,36 @@ export async function notifyArenaSubmitted(tx: Tx, arena: Arena) {
 }
 
 export async function notifyArenaReviewed(tx: Tx, arena: Arena) {
+  const approved = arena.status === 'approved'
+  await insertNotices(tx, await findOwners(tx, arena.id), {
+    kind: approved ? 'arena_approved' : 'arena_rejected',
+    title: `Arena ${approved ? 'aprovada' : 'recusada'}: ${arena.name}`,
+    body: approved
+      ? 'A arena já aparece para os clientes e pode receber reservas.'
+      : `Motivo: ${arena.rejectionReason}\nCorrija os dados de cadastro para ela voltar à fila de aprovação.`,
+    arenaId: arena.id,
+  })
+}
+
+/** Só os donos: as reservas já feitas continuam valendo, então nada muda para os clientes. */
+export async function notifyArenaSuspension(tx: Tx, arena: Arena) {
+  const suspended = arena.status === 'suspended'
+  await insertNotices(tx, await findOwners(tx, arena.id), {
+    kind: suspended ? 'arena_suspended' : 'arena_reactivated',
+    title: `Arena ${suspended ? 'suspensa' : 'reativada'}: ${arena.name}`,
+    body: suspended
+      ? `Motivo: ${arena.suspensionReason}\nA arena não aparece mais para os clientes nem recebe reservas novas. As que já foram feitas continuam valendo.`
+      : 'A arena voltou a aparecer para os clientes e a receber reservas.',
+    arenaId: arena.id,
+  })
+}
+
+async function findOwners(tx: Tx, arenaId: number) {
   const owners = await tx
     .select({ id: arenaMembers.userId })
     .from(arenaMembers)
-    .where(and(eq(arenaMembers.arenaId, arena.id), eq(arenaMembers.role, 'owner')))
-  const approved = arena.status === 'approved'
-  await insertNotices(
-    tx,
-    owners.map(({ id }) => id),
-    {
-      kind: approved ? 'arena_approved' : 'arena_rejected',
-      title: `Arena ${approved ? 'aprovada' : 'recusada'}: ${arena.name}`,
-      body: approved
-        ? 'A arena já aparece para os clientes e pode receber reservas.'
-        : `Motivo: ${arena.rejectionReason}\nCorrija os dados de cadastro para ela voltar à fila de aprovação.`,
-      arenaId: arena.id,
-    },
-  )
+    .where(and(eq(arenaMembers.arenaId, arenaId), eq(arenaMembers.role, 'owner')))
+  return owners.map(({ id }) => id)
 }
 
 /** Texto do lembrete, que nasce no envio e não em uma rota. */

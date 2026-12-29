@@ -30,9 +30,10 @@ pnpm lint                              # `pnpm format` corrige
 - `src/contact.ts`: telefone, CPF ou CNPJ e estado. Valida e tira a pontuação antes de guardar.
 - `src/rate-limit.ts` e `src/email.ts`: limite de tentativas e envio por SMTP. Sem `SMTP_URL`, o e-mail sai no terminal.
 - `src/modules/<modulo>/routes.ts`: rotas e consultas do módulo. Schemas Zod ficam no mesmo arquivo ou, quando crescem, em `schemas.ts`.
-- `src/modules/arenas/routes.ts`: lista pública, criação e dados de cadastro da arena. `src/modules/admin/routes.ts`: aprovação e administradores da plataforma.
+- `src/modules/arenas/routes.ts`: lista pública, criação e dados de cadastro da arena. `src/modules/admin/routes.ts`: aprovação, suspensão e administradores da plataforma.
 - `src/db/make-admin.ts`: `pnpm db:make-admin <email>`, que cria o primeiro administrador.
 - `src/modules/recurring-bookings/`: reservas fixas, o mesmo horário toda semana.
+- `src/modules/blocks/`: bloqueios e torneios. `src/modules/cancellations/`: quem cancelou e quando, para a equipe. `src/modules/my-bookings/`: `GET /bookings`, as reservas da pessoa em todas as arenas.
 - `src/modules/bookings/limits.ts`: duração, antecedência, máximo de reservas ativas, semanas da reserva fixa e intervalo dos horários livres.
 - `src/modules/bookings/pricing.ts`: confere o funcionamento e calcula o preço da reserva.
 - `src/modules/free-slots/routes.ts`: horários livres por dia, com as contas de `pricing.ts`.
@@ -48,13 +49,16 @@ pnpm lint                              # `pnpm format` corrige
 - **Isolamento por arena.** As rotas de negócio ficam em `/arenas/:arenaId/...`. Toda consulta a dado de uma arena filtra por `arenaId`, inclusive a busca por id. Um recurso de outra arena responde 404.
 - **Toda rota que grava exige login.** Comece por `authenticate(db, request)` e ponha `security: bearerAuth` no schema. Ação da equipe usa `assertRole(db, arenaId, user.id, [...])`. Sem login é 401, sem permissão ou sem e-mail confirmado é 403. `allowUnverified` é só para as rotas de `/auth`.
 - **Papéis:** `owner` cuida da equipe e das quadras, `manager` das quadras, dos horários, dos preços e do prazo de cancelamento, `reception` das reservas. Quem não é da equipe é cliente: reserva e cancela só as próprias locações. Rotas públicas não mostram quem reservou.
-- **Administrador da plataforma** (`users.platform_admin`) aprova e recusa arenas em `/admin`, com `authenticateAdmin`. Não é papel de arena e não dá permissão dentro de nenhuma. Nenhuma rota cria o primeiro.
-- **Arena não aprovada** (`arenas.status`) responde 404 para quem é de fora e não recebe reserva nem da equipe. Rota pública de arena começa por `assertArenaVisible`; `assertRole` e `findRole` já escondem. A aprovação não volta atrás: se isso mudar, `assertArenaApproved` passa a precisar de trava.
+- **Administrador da plataforma** (`users.platform_admin`) aprova, recusa e suspende arenas em `/admin`, com `authenticateAdmin`. Não é papel de arena e não dá permissão dentro de nenhuma. Nenhuma rota cria o primeiro.
+- **Arena não aprovada** (`arenas.status`) responde 404 para quem é de fora e não recebe reserva nem da equipe. Rota pública de arena começa por `assertArenaVisible`; `assertRole` e `findRole` já escondem. `assertArenaApproved` roda dentro da transação da reserva, antes da trava da quadra, porque a arena pode ser suspensa no meio.
+- **Arena suspensa** é uma arena já aprovada que saiu do ar, e segue as regras da não aprovada. As reservas feitas continuam valendo: rota em que o cliente cuida das que já tem usa `findRole` com `allowSuspended`. Ao reativar, volta a `approved`.
+- **Quadra desativada** (`courts.active`) não recebe reservas novas e mantém as que tem. Quem reserva trava a quadra com `lockActiveCourt`.
+- **Bloqueio e torneio** são linhas em `bookings`, uma por quadra, com `title`, que só a equipe vê. Nunca cancelam reserva: se houver alguma no caminho, nada é gravado e o erro diz quais são. Neles, `booked_by` é quem criou, então consulta de reservas de uma pessoa filtra por `kind = 'rental'`.
 - **Lista pública** (`GET /arenas`) mostra só arenas aprovadas, a qualquer pessoa, com colunas escolhidas uma a uma no `select`. Coluna nova em `arenas` não entra nela sem decisão.
 - **Dados pessoais.** O documento da arena só sai para o dono e para o administrador da plataforma, e o telefone do cliente só para ele e para a equipe da arena em que ele mesmo reservou (reserva fixa não basta, porque a equipe escolhe a conta pelo e-mail). Nunca devolva `arenas` ou `users` sem um schema de `response` que deixe esses campos de fora.
 - **Telefone e dados de cadastro da arena** são obrigatórios para criar, mas podem estar vazios em contas e arenas antigas. O código que os lê trata `null`.
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
-- **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
+- **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. `details` acrescenta campos ao corpo. O resto vira 500 no handler de `src/app.ts`.
 - **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).
 - **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência, de reservas ativas nem de reservas por dia. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
 - **Funcionamento e preço** valem para toda locação, inclusive da equipe: sem horário ou sem preço em todo o período, a reserva é recusada. As rotas trocam a semana inteira, com a arena (horário) ou a quadra (preço) travada, porque o banco não impede faixas sobrepostas. O valor fica gravado na reserva e não muda depois.

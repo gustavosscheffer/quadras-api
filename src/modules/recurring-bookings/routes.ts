@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { assertRole, authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import type { Period } from '../../db/period.ts'
-import { arenas, bookings, courts, recurringBookings, users } from '../../db/schema.ts'
+import { arenas, bookings, recurringBookings, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { assertArenaOpen, calculatePrice } from '../bookings/pricing.ts'
 import {
@@ -13,6 +13,7 @@ import {
   assertBookableStart,
   assertWithinNotice,
   isWithinNotice,
+  lockActiveCourt,
   toResponse as toBooking,
 } from '../bookings/routes.ts'
 import { arenaParamsSchema } from '../bookings/schemas.ts'
@@ -49,19 +50,13 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
       const { courtId, startsAt, endsAt, weeks, customerEmail } = request.body
       const user = await authenticate(db, request)
       await assertRole(db, arenaId, user.id, ['owner', 'manager', 'reception'])
-      await assertArenaApproved(db, arenaId)
       const firstPeriod = { start: new Date(startsAt), end: new Date(endsAt) }
       assertBookableStart(firstPeriod.start, false)
       const customer = customerEmail ? await findCustomer(db, customerEmail) : user
 
       const created = await db.transaction(async (tx) => {
-        // A mesma trava de `POST /bookings`, pelo mesmo motivo.
-        const [court] = await tx
-          .select({ id: courts.id })
-          .from(courts)
-          .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
-          .for('no key update')
-        if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+        await assertArenaApproved(tx, arenaId)
+        await lockActiveCourt(tx, arenaId, courtId)
 
         const [series] = await tx
           .insert(recurringBookings)
@@ -129,7 +124,7 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
     async (request) => {
       const { arenaId } = request.params
       const user = await authenticate(db, request)
-      const isStaff = (await findRole(db, arenaId, user.id)) !== null
+      const isStaff = (await findRole(db, arenaId, user.id, { allowSuspended: true })) !== null
       const remaining = db
         .select({ id: bookings.id })
         .from(bookings)
@@ -243,7 +238,7 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
 
 /** Busca a série e confere se a pessoa é da equipe ou o cliente dela. */
 async function findSeries(db: Db, arenaId: number, id: number, userId: number) {
-  const isStaff = (await findRole(db, arenaId, userId)) !== null
+  const isStaff = (await findRole(db, arenaId, userId, { allowSuspended: true })) !== null
   const [found] = await db
     .select({ series: recurringBookings, customerName: users.name })
     .from(recurringBookings)

@@ -57,7 +57,14 @@ it('mostra as arenas em que a pessoa trabalha', async () => {
   const { arena, owner } = await createFixture()
   const response = await app.inject({ url: '/auth/me', headers: owner.headers })
   expect(response.json().arenas).toEqual([
-    { id: arena.id, name: 'Arena A', role: 'owner', status: 'approved', rejectionReason: null },
+    {
+      id: arena.id,
+      name: 'Arena A',
+      role: 'owner',
+      status: 'approved',
+      rejectionReason: null,
+      suspensionReason: null,
+    },
   ])
 })
 

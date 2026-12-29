@@ -1,6 +1,6 @@
 // Contrato da API de reservas. Os testes em test/bookings.test.ts seguem estes formatos.
 import { z } from 'zod'
-import { bookingStatus } from '../../db/schema.ts'
+import { bookingKind, bookingStatus } from '../../db/schema.ts'
 import { bookingLimits } from './limits.ts'
 
 const id = z.coerce.number().int().positive()
@@ -37,6 +37,7 @@ export const listBookingsQuerySchema = z
 export const bookingSchema = z.object({
   id: z.number(),
   courtId: z.number(),
+  kind: z.enum(bookingKind.enumValues).describe('`rental` é a reserva de um cliente'),
   status: z.enum(bookingStatus.enumValues),
   startsAt: z.iso.datetime(),
   endsAt: z.iso.datetime(),

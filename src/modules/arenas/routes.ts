@@ -223,7 +223,8 @@ async function updateRegistration(db: Db, arenaId: number, changes: Partial<Regi
       changes.document !== undefined &&
       arena.document !== null &&
       changes.document !== arena.document
-    if (arena.status === 'approved' && changesDocument) {
+    const wasApproved = arena.status === 'approved' || arena.status === 'suspended'
+    if (wasApproved && changesDocument) {
       throw new AppError(
         409,
         'ARENA_DOCUMENT_LOCKED',

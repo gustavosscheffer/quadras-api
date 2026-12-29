@@ -64,6 +64,13 @@
       "when": 1798568626843,
       "tag": "0008_notificacoes",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798569890042,
+      "tag": "0009_gestao_da_arena",
+      "breakpoints": true
     }
   ]
 }

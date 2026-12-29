@@ -160,3 +160,56 @@ describe('registrar quem cancelou', () => {
     expect(new Set(seen).size).toBe(1)
   })
 })
+
+describe('lista de cancelamentos', () => {
+  const list = (person: Person | null, arenaId: number, query = '') =>
+    app.inject({ url: `/arenas/${arenaId}/cancellations${query}`, headers: person?.headers })
+
+  it('mostra à equipe quem cancelou e quando, do mais novo para o mais antigo', async () => {
+    const { arena, otherArena, court, otherCourt, customer, owner, otherOwner } =
+      await createFixture()
+    const first = await bookingIn(customer, arena.id, court.id, 48 * HOUR)
+    const second = await bookingIn(customer, arena.id, court.id, 72 * HOUR)
+    await bookingIn(customer, arena.id, court.id, 96 * HOUR)
+    const elsewhere = await bookingIn(customer, otherArena.id, otherCourt.id, 48 * HOUR)
+    await cancel(owner, arena.id, second)
+    await cancel(customer, arena.id, first)
+    await cancel(otherOwner, otherArena.id, elsewhere)
+
+    const response = await list(owner, arena.id)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject([
+      {
+        id: first,
+        status: 'canceled',
+        courtName: 'Areia 1',
+        customerName: 'cliente',
+        canceledAt: (await findBooking(first))?.canceledAt?.toISOString(),
+        canceledBy: { name: 'cliente', isCustomer: true },
+      },
+      { id: second, customerName: 'cliente', canceledBy: { name: 'dona', isCustomer: false } },
+    ])
+    expect((await list(owner, arena.id, '?page=2')).json()).toEqual([])
+  })
+
+  it('os cancelamentos antigos, sem data, ficam por último', async () => {
+    const { arena, court, customer, owner } = await createFixture()
+    const recent = await bookingIn(customer, arena.id, court.id, 48 * HOUR)
+    const old = await bookingIn(customer, arena.id, court.id, 72 * HOUR)
+    await db.update(bookings).set({ status: 'canceled' }).where(eq(bookings.id, old))
+    await cancel(customer, arena.id, recent)
+    expect((await list(owner, arena.id)).json()).toMatchObject([
+      { id: recent },
+      { id: old, canceledAt: null, canceledBy: null },
+    ])
+  })
+
+  it('só a equipe da arena vê', async () => {
+    const { arena, customer, otherOwner } = await createFixture()
+    const reception = await createUser('recepcao', { arenaId: arena.id, role: 'reception' })
+    expect((await list(null, arena.id)).statusCode).toBe(401)
+    expect((await list(customer, arena.id)).statusCode).toBe(403)
+    expect((await list(otherOwner, arena.id)).statusCode).toBe(403)
+    expect((await list(reception, arena.id)).statusCode).toBe(200)
+  })
+})

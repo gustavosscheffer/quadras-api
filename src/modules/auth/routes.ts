@@ -91,6 +91,7 @@ const meSchema = userSchema.extend({
       role: z.enum(memberRole.enumValues),
       status: z.enum(arenaStatus.enumValues),
       rejectionReason: z.string().nullable(),
+      suspensionReason: z.string().nullable(),
     }),
   ),
 })
@@ -351,6 +352,7 @@ export async function authRoutes(
           role: arenaMembers.role,
           status: arenas.status,
           rejectionReason: arenas.rejectionReason,
+          suspensionReason: arenas.suspensionReason,
         })
         .from(arenaMembers)
         .innerJoin(arenas, eq(arenas.id, arenaMembers.arenaId))

@@ -54,7 +54,7 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 
-export const arenaStatus = pgEnum('arena_status', ['pending', 'approved', 'rejected'])
+export const arenaStatus = pgEnum('arena_status', ['pending', 'approved', 'rejected', 'suspended'])
 
 export const arenas = pgTable('arenas', {
   id: id(),
@@ -68,6 +68,9 @@ export const arenas = pgTable('arenas', {
   reviewedBy: bigint('reviewed_by', { mode: 'number' }),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
   rejectionReason: text('rejection_reason'),
+  suspendedBy: bigint('suspended_by', { mode: 'number' }),
+  suspendedAt: timestamp('suspended_at', { withTimezone: true }),
+  suspensionReason: text('suspension_reason'),
   address: text(),
   city: text(),
   state: text(),
@@ -148,6 +151,7 @@ export const bookings = pgTable('bookings', {
   canceledAt: timestamp('canceled_at', { withTimezone: true }),
   canceledBy: bigint('canceled_by', { mode: 'number' }),
   recurringBookingId: bigint('recurring_booking_id', { mode: 'number' }),
+  title: text(),
 })
 
 export const recurringBookings = pgTable('recurring_bookings', {
@@ -169,6 +173,8 @@ export const notificationKind = pgEnum('notification_kind', [
   'arena_submitted',
   'arena_approved',
   'arena_rejected',
+  'arena_suspended',
+  'arena_reactivated',
 ])
 
 export const notifications = pgTable('notifications', {

@@ -50,9 +50,11 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 | Reservar e cancelar as próprias reservas              | sim (*) | sim      | sim     | sim  |
 | Cancelar qualquer reserva da arena                    |         | sim      | sim     | sim  |
 | Criar [reserva fixa](#reservas-fixas)                 |         | sim      | sim     | sim  |
+| [Bloquear quadra](#bloqueios-e-torneios)              |         | sim      | sim     | sim  |
+| Ver a [lista de cancelamentos](#cancelamento)         |         | sim      | sim     | sim  |
 | Ver nome e telefone de quem reservou (**)             |         | sim      | sim     | sim  |
 | Definir horário, preços e prazo de cancelamento       |         |          | sim     | sim  |
-| Cadastrar quadra e ver a equipe                       |         |          | sim     | sim  |
+| Cadastrar, editar e desativar quadra, e ver a equipe  |         |          | sim     | sim  |
 | Mudar a equipe                                        |         |          |         | sim  |
 | Ver e corrigir os dados de cadastro da arena          |         |          |         | sim  |
 
@@ -85,14 +87,16 @@ uma recusa aparecem para a equipe em `GET /auth/me`.
 
 Quem aprova é o administrador da plataforma, um nível à parte dos papéis de arena:
 
-| Rota                                  | O que faz                                      |
-| ------------------------------------- | ---------------------------------------------- |
-| `GET /admin/arenas?status=pending`    | Lista as arenas da situação, com o cadastro    |
-| `POST /admin/arenas/:arenaId/approve` | Aprova uma arena pendente ou recusada          |
-| `POST /admin/arenas/:arenaId/reject`  | Recusa, com um motivo: `{ "reason": "..." }`   |
-| `GET /admin/admins`                   | Lista os administradores                       |
-| `POST /admin/admins`                  | Dá o nível a outra conta: `{ "email": "..." }` |
-| `DELETE /admin/admins/:userId`        | Tira o nível de alguém, menos do último        |
+| Rota                                     | O que faz                                                    |
+| ---------------------------------------- | ------------------------------------------------------------ |
+| `GET /admin/arenas?status=pending`       | Lista as arenas da situação, com o cadastro                  |
+| `POST /admin/arenas/:arenaId/approve`    | Aprova uma arena pendente ou recusada                        |
+| `POST /admin/arenas/:arenaId/reject`     | Recusa, com um motivo: `{ "reason": "..." }`                 |
+| `POST /admin/arenas/:arenaId/suspend`    | Suspende uma arena aprovada, com um motivo, no mesmo formato |
+| `POST /admin/arenas/:arenaId/reactivate` | Traz de volta uma arena suspensa                             |
+| `GET /admin/admins`                      | Lista os administradores                                     |
+| `POST /admin/admins`                     | Dá o nível a outra conta: `{ "email": "..." }`               |
+| `DELETE /admin/admins/:userId`           | Tira o nível de alguém, menos do último                      |
 
 O primeiro administrador só pode ser criado por quem tem acesso ao banco. Crie a conta, confirme o
 e-mail e rode:
@@ -102,9 +106,18 @@ pnpm db:make-admin voce@exemplo.com
 ```
 
 - O administrador vê as arenas pendentes, mas não muda nada dentro delas.
-- Uma arena aprovada não pode mais ser recusada.
+- Uma arena aprovada não pode mais ser recusada, mas pode ser [suspensa](#suspender-uma-arena).
 - Cada conta cria no máximo 10 arenas por dia.
 - `slug` é um nome único, com letras sem acento, números e hífen. `timezone` é opcional.
+
+### Suspender uma arena
+
+A arena suspensa some para os clientes (404) e não recebe reservas, nem da equipe (`ARENA_SUSPENDED`).
+A equipe continua vendo tudo e lê o motivo em `GET /auth/me`.
+
+- As reservas já feitas continuam valendo. O cliente as vê em [`GET /bookings`](#minhas-reservas) e pode
+  cancelá-las dentro do prazo.
+- Os donos são avisados da suspensão e da volta. Os clientes não são.
 
 ### Dados de cadastro da arena
 
@@ -133,6 +146,20 @@ cidade, estado e telefone. Não precisa de login.
   ou estado.
 - Com o `id` da arena, veja as quadras em `GET /arenas/:arenaId/courts` e os
   [horários livres](#horários-livres).
+
+## Editar e desativar uma quadra
+
+`PATCH /arenas/:arenaId/courts/:courtId` muda `name`, `covered`, `sportIds` ou `active`. Mande só o que
+mudou:
+
+```json
+{ "active": false }
+```
+
+- A quadra desativada some da lista e dos horários livres, e não recebe reservas (`COURT_INACTIVE`).
+- As reservas já feitas nela continuam valendo. `upcomingBookings`, na resposta, diz quantas são.
+- `GET /arenas/:arenaId/courts?includeInactive=true` mostra também as desativadas, só para a equipe. Para
+  trazer uma de volta, mande `{ "active": true }`.
 
 ## Limites de reserva
 
@@ -191,8 +218,37 @@ Cada arena define até quantas horas antes do início o cliente pode cancelar, e
 - Depois do prazo, o cliente recebe `CANCELLATION_TOO_LATE`. A equipe cancela a qualquer momento.
 - Vale o prazo do momento do cancelamento, inclusive para reservas feitas antes de ele mudar.
 - Quem reserva já dentro do prazo não consegue cancelar sozinho.
-- O banco guarda quem cancelou e quando (`canceled_by` e `canceled_at` em `bookings`). Nenhuma rota
-  mostra isso ainda.
+- `GET /arenas/:arenaId/cancellations` mostra à equipe quem cancelou e quando, do mais novo para o mais
+  antigo. Os cancelamentos feitos antes de a API guardar isso aparecem no fim, sem data.
+
+## Minhas reservas
+
+`GET /bookings` lista as reservas de quem está logado em todas as arenas, inclusive as semanas de reservas
+fixas. `?when=upcoming` (o padrão) mostra as que ainda não terminaram, `past`, as que já passaram, e
+`canceled`, as canceladas. Cada página tem até 50.
+
+## Bloqueios e torneios
+
+A equipe fecha uma ou mais quadras em `POST /arenas/:arenaId/blocks`:
+
+```json
+{
+  "courtIds": [1, 2],
+  "kind": "tournament",
+  "title": "Copa de Verão",
+  "startsAt": "2027-01-09T08:00:00-03:00",
+  "endsAt": "2027-01-10T20:00:00-03:00"
+}
+```
+
+- `kind` é `tournament` ou `block` (manutenção ou evento), que é o padrão. `title` só aparece para a equipe.
+- Pode durar até 366 dias, já ter começado e cair fora do horário de funcionamento.
+- Se já houver reserva em alguma das quadras, nada é bloqueado. O erro `BLOCK_CONFLICT` traz em `conflicts`
+  até 50 reservas do caminho, com o nome do cliente, e em `conflictCount` o total. Cancele-as antes: cada
+  cliente recebe o aviso.
+- `GET` no mesmo endereço lista os que ainda não terminaram, um por quadra. Para liberar uma quadra, cancele
+  o `id` dela em `POST /arenas/:arenaId/bookings/:id/cancel`.
+- A [reserva fixa](#reservas-fixas) pula as semanas bloqueadas.
 
 ## Reservas fixas
 
@@ -244,6 +300,7 @@ quadra, com o preço de cada horário. Não precisa de login.
 | Faltam 3 horas para o jogo             | o cliente                      |
 | Arena nova, ou corrigida após a recusa | administradores da plataforma  |
 | Arena aprovada ou recusada             | donos da arena                 |
+| Arena suspensa ou reativada            | donos da arena                 |
 
 A equipe não é avisada das reservas que ela mesma faz ou cancela no próprio nome, nem recebe lembrete
 delas. Quem reserva com menos de 3 horas de antecedência recebe só a confirmação.

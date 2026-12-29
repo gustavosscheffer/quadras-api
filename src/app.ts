@@ -13,12 +13,15 @@ import { AppError } from './errors.ts'
 import { adminRoutes } from './modules/admin/routes.ts'
 import { arenaRoutes } from './modules/arenas/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
+import { blockRoutes } from './modules/blocks/routes.ts'
 import { bookingRoutes } from './modules/bookings/routes.ts'
 import { cancellationPolicyRoutes } from './modules/cancellation-policy/routes.ts'
+import { cancellationRoutes } from './modules/cancellations/routes.ts'
 import { courtRoutes } from './modules/courts/routes.ts'
 import { freeSlotRoutes } from './modules/free-slots/routes.ts'
 import { healthRoutes } from './modules/health/routes.ts'
 import { memberRoutes } from './modules/members/routes.ts'
+import { myBookingRoutes } from './modules/my-bookings/routes.ts'
 import { notificationRoutes } from './modules/notifications/routes.ts'
 import { openingHoursRoutes } from './modules/opening-hours/routes.ts'
 import { priceRoutes } from './modules/prices/routes.ts'
@@ -47,7 +50,7 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy, cronSecret
       return reply
         .status(error.status)
         .headers(error.headers)
-        .send({ code: error.code, message: error.message })
+        .send({ ...error.details, code: error.code, message: error.message })
     }
     if (hasZodFastifySchemaValidationErrors(error)) {
       return reply.status(400).send({
@@ -76,6 +79,7 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy, cronSecret
   await app.register(healthRoutes, { db })
   await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
   await app.register(notificationRoutes, { db, sendEmail, cronSecret, prefix: '/notifications' })
+  await app.register(myBookingRoutes, { db, prefix: '/bookings' })
   await app.register(adminRoutes, { db, prefix: '/admin' })
   await app.register(arenaRoutes, { db, prefix: '/arenas' })
   await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })
@@ -88,6 +92,8 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy, cronSecret
   await app.register(priceRoutes, { db, prefix: '/arenas/:arenaId/courts/:courtId/prices' })
   await app.register(freeSlotRoutes, { db, prefix: '/arenas/:arenaId/free-slots' })
   await app.register(bookingRoutes, { db, prefix: '/arenas/:arenaId/bookings' })
+  await app.register(cancellationRoutes, { db, prefix: '/arenas/:arenaId/cancellations' })
+  await app.register(blockRoutes, { db, prefix: '/arenas/:arenaId/blocks' })
   await app.register(recurringBookingRoutes, { db, prefix: '/arenas/:arenaId/recurring-bookings' })
 
   return app

@@ -7,7 +7,7 @@ import type { Db } from '../../db/client.ts'
 import { arenaStatus, arenas, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { registrationResponse } from '../arenas/routes.ts'
-import { notifyArenaReviewed } from '../notifications/notify.ts'
+import { notifyArenaReviewed, notifyArenaSuspension } from '../notifications/notify.ts'
 
 const id = z.coerce.number().int().positive()
 const arenaParamsSchema = z.object({ arenaId: id })
@@ -20,6 +20,7 @@ const reviewedArenaSchema = z.object({
   slug: z.string(),
   status,
   rejectionReason: z.string().nullable(),
+  suspensionReason: z.string().nullable(),
 })
 const listedArenaSchema = reviewedArenaSchema.extend({
   ...registrationResponse.shape,
@@ -67,7 +68,8 @@ export async function adminRoutes(instance: FastifyInstance, { db }: { db: Db })
       schema: {
         tags: ['Administração'],
         summary: 'Aprova uma arena pendente ou recusada',
-        description: 'A partir daí ela aparece para os clientes e recebe reservas. Não tem volta.',
+        description:
+          'A partir daí ela aparece para os clientes e recebe reservas. Para tirá-la do ar depois, suspenda.',
         security: bearerAuth,
         params: arenaParamsSchema,
         response: { 200: reviewedArenaSchema },
@@ -95,6 +97,43 @@ export async function adminRoutes(instance: FastifyInstance, { db }: { db: Db })
     async (request) => {
       const admin = await authenticateAdmin(db, request)
       return reviewArena(db, request.params.arenaId, admin.id, request.body.reason)
+    },
+  )
+
+  app.post(
+    '/arenas/:arenaId/suspend',
+    {
+      schema: {
+        tags: ['Administração'],
+        summary: 'Suspende uma arena aprovada, com o motivo que a equipe dela vai ver',
+        description:
+          'Ela some para os clientes e não recebe reservas novas. As que já foram feitas continuam valendo, e o cliente ainda pode vê-las e cancelá-las.',
+        security: bearerAuth,
+        params: arenaParamsSchema,
+        body: z.object({ reason: z.string().trim().min(1).max(500) }),
+        response: { 200: reviewedArenaSchema },
+      },
+    },
+    async (request) => {
+      const admin = await authenticateAdmin(db, request)
+      return changeSuspension(db, request.params.arenaId, admin.id, request.body.reason)
+    },
+  )
+
+  app.post(
+    '/arenas/:arenaId/reactivate',
+    {
+      schema: {
+        tags: ['Administração'],
+        summary: 'Traz de volta uma arena suspensa',
+        security: bearerAuth,
+        params: arenaParamsSchema,
+        response: { 200: reviewedArenaSchema },
+      },
+    },
+    async (request) => {
+      const admin = await authenticateAdmin(db, request)
+      return changeSuspension(db, request.params.arenaId, admin.id, null)
     },
   )
 
@@ -175,12 +214,11 @@ export async function makeAdmin(db: Db, email: string) {
 async function reviewArena(db: Db, arenaId: number, adminId: number, reason: string | null) {
   return db.transaction(async (tx) => {
     // Com a linha travada, uma recusa simultânea não desfaz a aprovação.
-    const [arena] = await tx
-      .select()
-      .from(arenas)
-      .where(eq(arenas.id, arenaId))
-      .for('no key update')
-    if (!arena) throw arenaNotFound()
+    const arena = await lockArena(tx, arenaId)
+    // Aprovar não pode servir de atalho para desfazer a suspensão sem querer.
+    if (arena.status === 'suspended') {
+      throw new AppError(409, 'ARENA_SUSPENDED', 'Essa arena está suspensa. Reative-a.')
+    }
     if (arena.status === 'approved') {
       if (reason === null) return arena
       throw new AppError(409, 'ARENA_ALREADY_APPROVED', 'Essa arena já foi aprovada.')
@@ -200,6 +238,38 @@ async function reviewArena(db: Db, arenaId: number, adminId: number, reason: str
     await notifyArenaReviewed(tx, reviewed)
     return reviewed
   })
+}
+
+/** Suspende quando há motivo, ou reativa. Repetir não muda nada nem avisa de novo. */
+async function changeSuspension(db: Db, arenaId: number, adminId: number, reason: string | null) {
+  return db.transaction(async (tx) => {
+    const arena = await lockArena(tx, arenaId)
+    if (arena.status !== 'approved' && arena.status !== 'suspended') {
+      throw new AppError(409, 'ARENA_NOT_APPROVED', 'A arena ainda não foi aprovada.')
+    }
+    const status = reason === null ? 'approved' : 'suspended'
+    if (arena.status === status) return arena
+
+    const [changed] = await tx
+      .update(arenas)
+      .set({
+        status,
+        suspensionReason: reason,
+        suspendedBy: reason === null ? null : adminId,
+        suspendedAt: reason === null ? null : new Date(),
+      })
+      .where(eq(arenas.id, arenaId))
+      .returning()
+    if (!changed) throw new Error('UPDATE não devolveu a arena')
+    await notifyArenaSuspension(tx, changed)
+    return changed
+  })
+}
+
+async function lockArena(tx: Pick<Db, 'select'>, arenaId: number) {
+  const [arena] = await tx.select().from(arenas).where(eq(arenas.id, arenaId)).for('no key update')
+  if (!arena) throw arenaNotFound()
+  return arena
 }
 
 async function removeAdmin(db: Db, userId: number) {

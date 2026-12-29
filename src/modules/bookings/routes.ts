@@ -50,19 +50,12 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const user = await authenticate(db, request)
       const period = { start: new Date(startsAt), end: new Date(endsAt) }
       const isCustomer = (await findRole(db, arenaId, user.id)) === null
-      await assertArenaApproved(db, arenaId)
       assertBookableStart(period.start, isCustomer)
 
       try {
         const created = await db.transaction(async (tx) => {
-          // Uma reserva por vez em cada quadra: inserts simultâneos que se sobrepõem
-          // podem entrar em deadlock na constraint EXCLUDE e virar erro 500.
-          const [court] = await tx
-            .select({ id: courts.id })
-            .from(courts)
-            .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
-            .for('no key update')
-          if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+          await assertArenaApproved(tx, arenaId)
+          await lockActiveCourt(tx, arenaId, courtId)
           await assertArenaOpen(tx, arenaId, period)
           const priceCents = await calculatePrice(tx, arenaId, courtId, period)
           if (isCustomer) await assertBelowLimits(tx, arenaId, user.id)
@@ -151,6 +144,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
           and(
             eq(ownBookings.arenaId, arenaId),
             eq(ownBookings.bookedBy, users.id),
+            eq(ownBookings.kind, 'rental'),
             isNull(ownBookings.recurringBookingId),
           ),
         )
@@ -161,7 +155,14 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
         })
         .from(bookings)
         .innerJoin(users, eq(users.id, bookings.bookedBy))
-        .where(and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId)))
+        .where(
+          and(
+            eq(bookings.id, bookingId),
+            eq(bookings.arenaId, arenaId),
+            // Em bloqueio e torneio, `booked_by` é alguém da equipe.
+            eq(bookings.kind, 'rental'),
+          ),
+        )
       if (!contact) throw bookingNotFound()
       return contact
     },
@@ -183,7 +184,8 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     async (request) => {
       const { arenaId, bookingId } = request.params
       const user = await authenticate(db, request)
-      const isStaff = (await findRole(db, arenaId, user.id)) !== null
+      const role = await findRole(db, arenaId, user.id, { allowSuspended: true })
+      const isStaff = role !== null
       const isBooking = and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId))
 
       const canceled = await db.transaction(async (tx) => {
@@ -217,14 +219,37 @@ const ownBookings = alias(bookings, 'own_bookings')
 
 const bookingNotFound = () => new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
 
-/** Vale também para a equipe. Dispensa trava porque a aprovação não volta atrás. */
-export async function assertArenaApproved(db: Db, arenaId: number) {
-  const approved = await db.$count(
-    arenas,
-    and(eq(arenas.id, arenaId), eq(arenas.status, 'approved')),
-  )
-  if (approved === 0) {
+/**
+ * Vale também para a equipe. Chame antes de travar a quadra: a trava da arena, que várias
+ * reservas podem ter ao mesmo tempo, faz a suspensão esperar as que estão no meio.
+ */
+export async function assertArenaApproved(tx: Pick<Db, 'select'>, arenaId: number) {
+  const [arena] = await tx
+    .select({ status: arenas.status })
+    .from(arenas)
+    .where(eq(arenas.id, arenaId))
+    .for('share')
+  if (arena?.status === 'suspended') {
+    throw new AppError(409, 'ARENA_SUSPENDED', 'A arena está suspensa e não recebe reservas.')
+  }
+  if (arena?.status !== 'approved') {
     throw new AppError(409, 'ARENA_NOT_APPROVED', 'A arena ainda não foi aprovada.')
+  }
+}
+
+/**
+ * Uma reserva por vez em cada quadra: inserts simultâneos que se sobrepõem podem entrar em
+ * deadlock na constraint EXCLUDE e virar erro 500. A trava também espera a quadra ser desativada.
+ */
+export async function lockActiveCourt(tx: Pick<Db, 'select'>, arenaId: number, courtId: number) {
+  const [court] = await tx
+    .select({ active: courts.active })
+    .from(courts)
+    .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
+    .for('no key update')
+  if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+  if (!court.active) {
+    throw new AppError(409, 'COURT_INACTIVE', 'Essa quadra está desativada e não recebe reservas.')
   }
 }
 
@@ -295,6 +320,7 @@ async function assertBelowLimits(
     bookings,
     and(
       eq(bookings.bookedBy, userId),
+      eq(bookings.kind, 'rental'),
       isNull(bookings.recurringBookingId),
       sql`${bookings.createdAt} > now() - interval '24 hours'`,
     ),
@@ -312,6 +338,7 @@ async function assertBelowLimits(
 export function toResponse({
   id,
   courtId,
+  kind,
   status,
   period,
   priceCents,
@@ -319,6 +346,7 @@ export function toResponse({
   return {
     id,
     courtId,
+    kind,
     status,
     startsAt: period.start.toISOString(),
     endsAt: period.end.toISOString(),

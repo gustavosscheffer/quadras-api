@@ -67,6 +67,7 @@ describe('criar', () => {
       bookings: [0, 1, 2, 3].map((week) => ({
         id: expect.any(Number),
         courtId: court.id,
+        kind: 'rental',
         status: 'confirmed',
         startsAt: at('18:00', week),
         endsAt: at('19:00', week),

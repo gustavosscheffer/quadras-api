@@ -13,5 +13,8 @@ export const bookingLimits = {
 /** Quantas semanas uma reserva fixa pode ter. Só a equipe cria. */
 export const recurringLimits = { minWeeks: 2, maxWeeks: 26 }
 
+/** Quantos dias seguidos um bloqueio ou torneio pode ocupar a quadra. */
+export const maxBlockDays = 366
+
 /** De quantos em quantos minutos a lista de horários livres sugere um início. */
 export const slotStepMinutes = 30

@@ -96,9 +96,15 @@ export async function authenticate(
 
 /**
  * Papel da pessoa na equipe da arena, ou `null` se ela não faz parte. Para quem é de
- * fora, uma arena ainda não aprovada responde como se não existisse.
+ * fora, uma arena não aprovada responde como se não existisse. `allowSuspended` é para as
+ * rotas em que o cliente cuida das reservas que já tinha quando a arena foi suspensa.
  */
-export async function findRole(db: Db, arenaId: number, userId: number): Promise<Role | null> {
+export async function findRole(
+  db: Db,
+  arenaId: number,
+  userId: number,
+  { allowSuspended = false } = {},
+): Promise<Role | null> {
   const [row] = await db
     .select({ role: arenaMembers.role, status: arenas.status })
     .from(arenas)
@@ -107,7 +113,9 @@ export async function findRole(db: Db, arenaId: number, userId: number): Promise
       and(eq(arenaMembers.arenaId, arenas.id), eq(arenaMembers.userId, userId)),
     )
     .where(eq(arenas.id, arenaId))
-  if (!row || (row.role === null && row.status !== 'approved')) throw arenaNotFound()
+  if (!row) throw arenaNotFound()
+  const isOpen = row.status === 'approved' || (allowSuspended && row.status === 'suspended')
+  if (row.role === null && !isOpen) throw arenaNotFound()
   return row.role
 }
 

@@ -45,6 +45,7 @@ describe('criar', () => {
     expect(response.json()).toEqual({
       id: expect.any(Number),
       courtId: court.id,
+      kind: 'rental',
       status: 'confirmed',
       startsAt: `${nextWeek}T21:00:00.000Z`,
       endsAt: `${nextWeek}T22:00:00.000Z`,

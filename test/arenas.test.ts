@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { arenas, openingHours, users } from '../src/db/schema.ts'
+import { arenas, bookings, notifications, openingHours, users } from '../src/db/schema.ts'
 import { nextWeek, setupApp } from './helpers.ts'
 
 const { app, db, createFixture, createUser, setPrice } = await setupApp()
@@ -99,6 +99,7 @@ describe('criar arena', () => {
         role: 'owner',
         status: 'pending',
         rejectionReason: null,
+        suspensionReason: null,
       },
     ])
   })
@@ -221,6 +222,7 @@ describe('aprovar e recusar', () => {
       slug: 'norte',
       status: 'approved',
       rejectionReason: null,
+      suspensionReason: null,
     })
     for (const url of publicUrls) {
       expect((await request(null, 'GET', url)).statusCode, url).toBe(200)
@@ -293,6 +295,7 @@ describe('aprovar e recusar', () => {
         timezone: 'America/Sao_Paulo',
         status: 'pending',
         rejectionReason: null,
+        suspensionReason: null,
         createdAt: expect.any(String),
         ...saved,
         createdBy: { userId: owner.id, name: 'nova-dona', email: owner.email },
@@ -303,6 +306,151 @@ describe('aprovar e recusar', () => {
       { name: 'Arena A', createdBy: null },
       { name: 'Arena B', createdBy: null },
     ])
+  })
+})
+
+describe('suspender e reativar', () => {
+  const suspend = (person: Person | null, arenaId: number, reason = 'Denúncia em análise') =>
+    request(person, 'POST', `/admin/arenas/${arenaId}/suspend`, { reason })
+  const reactivate = (person: Person | null, arenaId: number) =>
+    request(person, 'POST', `/admin/arenas/${arenaId}/reactivate`)
+
+  async function createApproved() {
+    const pending = await createPending()
+    const admin = await createAdmin()
+    await approve(admin, pending.arenaId)
+    return { ...pending, admin }
+  }
+
+  it('suspensa, some para quem é de fora e não recebe reservas; reativada, volta', async () => {
+    const { arenaId, admin, owner, customer, book, publicUrls } = await createApproved()
+    const response = await suspend(admin, arenaId)
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject({
+      status: 'suspended',
+      suspensionReason: 'Denúncia em análise',
+    })
+    for (const url of publicUrls) {
+      expect((await request(null, 'GET', url)).statusCode, url).toBe(404)
+      expect((await request(owner, 'GET', url)).statusCode, url).toBe(200)
+    }
+    expect((await request(null, 'GET', '/arenas?name=praia')).json()).toEqual([])
+    expect((await book(customer)).json().code).toBe('ARENA_NOT_FOUND')
+    const own = await book(owner)
+    expect(own.statusCode).toBe(409)
+    expect(own.json().code).toBe('ARENA_SUSPENDED')
+    expect((await request(owner, 'GET', '/auth/me')).json().arenas).toMatchObject([
+      { status: 'suspended', suspensionReason: 'Denúncia em análise' },
+    ])
+    const listed = await request(admin, 'GET', '/admin/arenas?status=suspended')
+    expect(listed.json()).toMatchObject([{ id: arenaId, status: 'suspended' }])
+
+    const back = await reactivate(admin, arenaId)
+    expect(back.json()).toMatchObject({ status: 'approved', suspensionReason: null })
+    expect((await request(null, 'GET', publicUrls[0] as string)).statusCode).toBe(200)
+    expect((await book(customer)).statusCode).toBe(201)
+  })
+
+  it('as reservas feitas continuam valendo, e o cliente ainda as vê e cancela', async () => {
+    const { arenaId, admin, customer, otherOwner, book } = await createApproved()
+    const { id } = (await book(customer)).json()
+    await suspend(admin, arenaId)
+    const mine = await request(customer, 'GET', '/bookings')
+    expect(mine.json()).toMatchObject([{ id, status: 'confirmed', arena: { id: arenaId } }])
+
+    const cancel = `/arenas/${arenaId}/bookings/${id}/cancel`
+    expect((await request(otherOwner, 'POST', cancel)).statusCode).toBe(403)
+    expect((await request(customer, 'POST', cancel)).json().status).toBe('canceled')
+  })
+
+  it('o cliente ainda cancela a reserva fixa', async () => {
+    const { arenaId, admin, owner, customer } = await createApproved()
+    const [court] = (await request(owner, 'GET', `/arenas/${arenaId}/courts`)).json()
+    const url = `/arenas/${arenaId}/recurring-bookings`
+    const payload = {
+      courtId: court.id,
+      startsAt: `${nextWeek}T18:00:00Z`,
+      endsAt: `${nextWeek}T19:00:00Z`,
+      weeks: 2,
+      customerEmail: customer.email,
+    }
+    const { id } = (await request(owner, 'POST', url, payload)).json()
+    await suspend(admin, arenaId)
+    expect((await request(owner, 'POST', url, payload)).json().code).toBe('ARENA_SUSPENDED')
+    expect((await request(customer, 'GET', url)).json()).toMatchObject([{ id }])
+    const canceled = await request(customer, 'POST', `${url}/${id}/cancel`)
+    expect(canceled.json().canceled).toHaveLength(2)
+  })
+
+  it('avisa só os donos, uma vez por mudança', async () => {
+    const { arenaId, admin, owner, customer, book } = await createApproved()
+    await book(customer)
+    await createUser('gerente', { arenaId, role: 'manager' })
+    await db.delete(notifications)
+    await Promise.all(Array.from({ length: 5 }, () => suspend(admin, arenaId)))
+    await Promise.all(Array.from({ length: 5 }, () => reactivate(admin, arenaId)))
+    const rows = await db.select().from(notifications).orderBy(asc(notifications.id))
+    expect(rows).toMatchObject([
+      {
+        userId: owner.id,
+        kind: 'arena_suspended',
+        title: 'Arena suspensa: Praia Norte',
+        body: expect.stringContaining('Motivo: Denúncia em análise'),
+      },
+      { userId: owner.id, kind: 'arena_reactivated' },
+    ])
+  })
+
+  it('aprovar, recusar e corrigir o cadastro não desfazem a suspensão', async () => {
+    const { arenaId, admin, owner } = await createApproved()
+    await suspend(admin, arenaId)
+    for (const response of [await approve(admin, arenaId), await reject(admin, arenaId)]) {
+      expect(response.statusCode).toBe(409)
+      expect(response.json().code).toBe('ARENA_SUSPENDED')
+    }
+    const url = `/arenas/${arenaId}/registration`
+    expect((await request(owner, 'PATCH', url, { city: 'Guarujá' })).statusCode).toBe(200)
+    const swap = await request(owner, 'PATCH', url, { document: '529.982.247-25' })
+    expect(swap.json().code).toBe('ARENA_DOCUMENT_LOCKED')
+    const [arena] = await db.select().from(arenas).where(eq(arenas.id, arenaId))
+    expect(arena?.status).toBe('suspended')
+  })
+
+  it('só o administrador, com motivo, em arena que já foi aprovada', async () => {
+    const { arenaId, owner } = await createPending()
+    const admin = await createAdmin()
+    for (const response of [await suspend(admin, arenaId), await reactivate(admin, arenaId)]) {
+      expect(response.statusCode).toBe(409)
+      expect(response.json().code).toBe('ARENA_NOT_APPROVED')
+    }
+    await approve(admin, arenaId)
+    for (const call of [suspend, reactivate]) {
+      expect((await call(null, arenaId)).statusCode).toBe(401)
+      expect((await call(owner, arenaId)).statusCode).toBe(403)
+      expect((await call(admin, 999)).statusCode).toBe(404)
+    }
+    expect((await suspend(admin, arenaId, ' ')).statusCode).toBe(400)
+  })
+
+  it('nenhuma reserva entra depois da suspensão, mesmo com pedidos simultâneos', async () => {
+    const { arenaId, admin, owner } = await createApproved()
+    const [court] = (await request(owner, 'GET', `/arenas/${arenaId}/courts`)).json()
+    const book = (hour: number) =>
+      request(owner, 'POST', `/arenas/${arenaId}/bookings`, {
+        courtId: court.id,
+        startsAt: `${nextWeek}T${hour}:00:00Z`,
+        endsAt: `${nextWeek}T${hour}:30:00Z`,
+      })
+    const [suspended, ...booked] = await Promise.all([
+      suspend(admin, arenaId),
+      ...Array.from({ length: 12 }, (_, i) => book(10 + i)),
+    ])
+    expect(suspended.statusCode).toBe(200)
+    for (const response of booked) {
+      if (response.statusCode !== 201) expect(response.json().code).toBe('ARENA_SUSPENDED')
+    }
+    const rows = await db.select().from(bookings).where(eq(bookings.arenaId, arenaId))
+    expect(rows).toHaveLength(booked.filter((r) => r.statusCode === 201).length)
   })
 })
 
