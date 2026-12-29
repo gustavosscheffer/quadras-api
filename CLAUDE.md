@@ -31,7 +31,8 @@ pnpm lint                              # `pnpm format` corrige
 - `src/modules/<modulo>/routes.ts`: rotas e consultas do módulo. Schemas Zod ficam no mesmo arquivo ou, quando crescem, em `schemas.ts`.
 - `src/modules/arenas/routes.ts`: lista pública, criação e dados de cadastro da arena. `src/modules/admin/routes.ts`: aprovação e administradores da plataforma.
 - `src/db/make-admin.ts`: `pnpm db:make-admin <email>`, que cria o primeiro administrador.
-- `src/modules/bookings/limits.ts`: duração, antecedência, máximo de reservas ativas e intervalo dos horários livres.
+- `src/modules/recurring-bookings/`: reservas fixas, o mesmo horário toda semana.
+- `src/modules/bookings/limits.ts`: duração, antecedência, máximo de reservas ativas, semanas da reserva fixa e intervalo dos horários livres.
 - `src/modules/bookings/pricing.ts`: confere o funcionamento e calcula o preço da reserva.
 - `src/modules/free-slots/routes.ts`: horários livres por dia, com as contas de `pricing.ts`.
 - `src/modules/cancellation-policy/routes.ts`: prazo de cada arena para o cliente cancelar.
@@ -48,7 +49,7 @@ pnpm lint                              # `pnpm format` corrige
 - **Administrador da plataforma** (`users.platform_admin`) aprova e recusa arenas em `/admin`, com `authenticateAdmin`. Não é papel de arena e não dá permissão dentro de nenhuma. Nenhuma rota cria o primeiro.
 - **Arena não aprovada** (`arenas.status`) responde 404 para quem é de fora e não recebe reserva nem da equipe. Rota pública de arena começa por `assertArenaVisible`; `assertRole` e `findRole` já escondem. A aprovação não volta atrás: se isso mudar, `assertArenaApproved` passa a precisar de trava.
 - **Lista pública** (`GET /arenas`) mostra só arenas aprovadas, a qualquer pessoa, com colunas escolhidas uma a uma no `select`. Coluna nova em `arenas` não entra nela sem decisão.
-- **Dados pessoais.** O documento da arena só sai para o dono e para o administrador da plataforma, e o telefone do cliente só para ele e para a equipe da arena em que reservou. Nunca devolva `arenas` ou `users` sem um schema de `response` que deixe esses campos de fora.
+- **Dados pessoais.** O documento da arena só sai para o dono e para o administrador da plataforma, e o telefone do cliente só para ele e para a equipe da arena em que ele mesmo reservou (reserva fixa não basta, porque a equipe escolhe a conta pelo e-mail). Nunca devolva `arenas` ou `users` sem um schema de `response` que deixe esses campos de fora.
 - **Telefone e dados de cadastro da arena** são obrigatórios para criar, mas podem estar vazios em contas e arenas antigas. O código que os lê trata `null`.
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
 - **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
@@ -56,6 +57,7 @@ pnpm lint                              # `pnpm format` corrige
 - **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência nem de reservas ativas. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
 - **Funcionamento e preço** valem para toda locação, inclusive da equipe: sem horário ou sem preço em todo o período, a reserva é recusada. As rotas trocam a semana inteira, com a arena (horário) ou a quadra (preço) travada, porque o banco não impede faixas sobrepostas. O valor fica gravado na reserva e não muda depois.
 - **Cancelamento:** o cliente cancela até `arenas.cancellation_notice_hours` antes do início, e a equipe a qualquer momento. Todo código que cancela grava `canceled_at` e `canceled_by` junto com o status, com a reserva travada. Repetir o cancelamento não muda quem cancelou.
+- **Reserva fixa:** só a equipe cria. `recurring_bookings` guarda a série, e cada semana é uma linha em `bookings` com `recurring_booking_id`, que é o que ocupa a quadra, tem preço e se cancela. Semana ocupada é pulada com `ON CONFLICT DO NOTHING`. Essas linhas não contam no limite de reservas ativas. A série não tem status: acabou quando não sobra semana ativa.
 - **Horários livres** seguem as regras de `POST /bookings`. Ao mudar uma regra de reserva, mude também `listFreeSlots`.
 - **Datas nos testes** de reserva são relativas a hoje (`nextWeek` em `test/helpers.ts`). Uma data fixa passa a falhar quando fica no passado.
 - **Dinheiro** é inteiro em centavos (`price_cents`).

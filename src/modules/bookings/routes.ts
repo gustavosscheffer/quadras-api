@@ -1,4 +1,5 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, exists, inArray, isNull, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
@@ -139,8 +140,23 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const { arenaId, bookingId } = request.params
       const user = await authenticate(db, request)
       await assertRole(db, arenaId, user.id, ['owner', 'manager', 'reception'])
+      // Na reserva fixa a equipe escolhe a conta pelo e-mail. Sem esta condição, bastaria
+      // criar uma para descobrir o telefone de qualquer pessoa.
+      const bookedAlone = db
+        .select({ id: ownBookings.id })
+        .from(ownBookings)
+        .where(
+          and(
+            eq(ownBookings.arenaId, arenaId),
+            eq(ownBookings.bookedBy, users.id),
+            isNull(ownBookings.recurringBookingId),
+          ),
+        )
       const [contact] = await db
-        .select({ name: users.name, phone: users.phone })
+        .select({
+          name: users.name,
+          phone: sql<string | null>`CASE WHEN ${exists(bookedAlone)} THEN ${users.phone} END`,
+        })
         .from(bookings)
         .innerJoin(users, eq(users.id, bookings.bookedBy))
         .where(and(eq(bookings.id, bookingId), eq(bookings.arenaId, arenaId)))
@@ -194,10 +210,12 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
   )
 }
 
+const ownBookings = alias(bookings, 'own_bookings')
+
 const bookingNotFound = () => new AppError(404, 'BOOKING_NOT_FOUND', 'Reserva não encontrada.')
 
 /** Vale também para a equipe. Dispensa trava porque a aprovação não volta atrás. */
-async function assertArenaApproved(db: Db, arenaId: number) {
+export async function assertArenaApproved(db: Db, arenaId: number) {
   const approved = await db.$count(
     arenas,
     and(eq(arenas.id, arenaId), eq(arenas.status, 'approved')),
@@ -207,7 +225,7 @@ async function assertArenaApproved(db: Db, arenaId: number) {
   }
 }
 
-function assertBookableStart(start: Date, isCustomer: boolean) {
+export function assertBookableStart(start: Date, isCustomer: boolean) {
   const now = Date.now()
   if (start.getTime() < now) {
     throw new AppError(422, 'BOOKING_IN_PAST', 'Esse horário já passou.')
@@ -222,8 +240,11 @@ function assertBookableStart(start: Date, isCustomer: boolean) {
   }
 }
 
-function assertWithinNotice(start: Date, noticeHours: number) {
-  if (Date.now() <= start.getTime() - noticeHours * 60 * 60 * 1000) return
+export const isWithinNotice = (start: Date, noticeHours: number) =>
+  Date.now() <= start.getTime() - noticeHours * 60 * 60 * 1000
+
+export function assertWithinNotice(start: Date, noticeHours: number) {
+  if (isWithinNotice(start, noticeHours)) return
   const limit =
     noticeHours === 0
       ? 'o início'
@@ -250,6 +271,8 @@ async function assertBelowActiveLimit(
       eq(bookings.arenaId, arenaId),
       eq(bookings.bookedBy, userId),
       eq(bookings.kind, 'rental'),
+      // A reserva fixa é combinada com a equipe e não gasta o limite do cliente.
+      isNull(bookings.recurringBookingId),
       inArray(bookings.status, ['pending', 'confirmed']),
       sql`upper(${bookings.period}) > now()`,
     ),
@@ -264,7 +287,13 @@ async function assertBelowActiveLimit(
   }
 }
 
-function toResponse({ id, courtId, status, period, priceCents }: typeof bookings.$inferSelect) {
+export function toResponse({
+  id,
+  courtId,
+  status,
+  period,
+  priceCents,
+}: typeof bookings.$inferSelect) {
   return {
     id,
     courtId,

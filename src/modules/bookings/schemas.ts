@@ -45,5 +45,10 @@ export const bookingSchema = z.object({
 
 export const contactSchema = z.object({
   name: z.string(),
-  phone: z.string().nullable().describe('Vazio se a conta é antiga e ainda não preencheu'),
+  phone: z
+    .string()
+    .nullable()
+    .describe(
+      'Vazio se a conta não tem telefone, ou se a pessoa só tem reservas fixas criadas pela equipe',
+    ),
 })

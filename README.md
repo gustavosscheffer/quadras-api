@@ -47,6 +47,7 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 | Ver arenas, quadras e horários (nem precisa de login) | sim     | sim      | sim     | sim  |
 | Reservar e cancelar as próprias reservas              | sim (*) | sim      | sim     | sim  |
 | Cancelar qualquer reserva da arena                    |         | sim      | sim     | sim  |
+| Criar [reserva fixa](#reservas-fixas)                 |         | sim      | sim     | sim  |
 | Ver nome e telefone de quem reservou (**)             |         | sim      | sim     | sim  |
 | Definir horário, preços e prazo de cancelamento       |         |          | sim     | sim  |
 | Cadastrar quadra e ver a equipe                       |         |          | sim     | sim  |
@@ -55,7 +56,8 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 
 (*) O cliente cancela até o [prazo da arena](#cancelamento).
 
-(**) Em `GET /arenas/:arenaId/bookings/:bookingId/contact`.
+(**) Em `GET /arenas/:arenaId/bookings/:bookingId/contact`. O telefone só aparece se a pessoa já fez
+alguma reserva avulsa na arena.
 
 Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
@@ -139,7 +141,8 @@ cidade, estado e telefone. Não precisa de login.
 | Antecedência máxima            | 30 dias          | sem limite       |
 | Reservas ativas ao mesmo tempo | 3 por arena      | sem limite       |
 
-Uma reserva deixa de contar como ativa quando termina ou é cancelada. Os valores ficam em
+Uma reserva deixa de contar como ativa quando termina ou é cancelada. As semanas de uma
+[reserva fixa](#reservas-fixas) não contam. Os valores ficam em
 `src/modules/bookings/limits.ts` e valem para todas as arenas.
 
 ## Horário de funcionamento e preço
@@ -186,6 +189,33 @@ Cada arena define até quantas horas antes do início o cliente pode cancelar, e
 - Quem reserva já dentro do prazo não consegue cancelar sozinho.
 - O banco guarda quem cancelou e quando (`canceled_by` e `canceled_at` em `bookings`). Nenhuma rota
   mostra isso ainda.
+
+## Reservas fixas
+
+A equipe da arena reserva o mesmo horário toda semana em `POST /arenas/:arenaId/recurring-bookings`:
+
+```json
+{
+  "courtId": 1,
+  "startsAt": "2027-01-05T18:00:00-03:00",
+  "endsAt": "2027-01-05T19:00:00-03:00",
+  "weeks": 12,
+  "customerEmail": "cliente@exemplo.com"
+}
+```
+
+- `startsAt` e `endsAt` são os da primeira semana. `weeks` conta com ela e vai de 2 a 26. Para
+  continuar depois disso, crie outra.
+- `customerEmail` é a conta confirmada do cliente. Sem ele, a reserva fica no nome de quem criou.
+- Cada semana vira uma reserva comum, com as mesmas regras de horário e preço. O valor de todas é
+  calculado na criação e não muda se o preço da quadra mudar.
+- As semanas em que o horário já está ocupado ficam de fora e voltam em `skipped`. Se todas estiverem,
+  a resposta é `BOOKING_CONFLICT` e nada é gravado.
+- `GET` no mesmo endereço lista as que ainda têm semanas pela frente: todas para a equipe, só as próprias
+  para o cliente. `GET /arenas/:arenaId/recurring-bookings/:id` mostra as semanas de uma.
+- Para cancelar uma semana, cancele a reserva dela. Para cancelar todas as próximas, use
+  `POST /arenas/:arenaId/recurring-bookings/:id/cancel`. O [prazo da arena](#cancelamento) vale para o
+  cliente em cada semana: as que já passaram do prazo continuam valendo e voltam em `kept`.
 
 ## Horários livres
 

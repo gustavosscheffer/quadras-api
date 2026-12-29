@@ -8,5 +8,8 @@ export const bookingLimits = {
   maxActivePerCustomer: 3,
 }
 
+/** Quantas semanas uma reserva fixa pode ter. Só a equipe cria. */
+export const recurringLimits = { minWeeks: 2, maxWeeks: 26 }
+
 /** De quantos em quantos minutos a lista de horários livres sugere um início. */
 export const slotStepMinutes = 30

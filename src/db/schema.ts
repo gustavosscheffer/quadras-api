@@ -146,4 +146,15 @@ export const bookings = pgTable('bookings', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   canceledAt: timestamp('canceled_at', { withTimezone: true }),
   canceledBy: bigint('canceled_by', { mode: 'number' }),
+  recurringBookingId: bigint('recurring_booking_id', { mode: 'number' }),
+})
+
+export const recurringBookings = pgTable('recurring_bookings', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  courtId: bigint('court_id', { mode: 'number' }).notNull(),
+  bookedBy: bigint('booked_by', { mode: 'number' }).notNull(),
+  createdBy: bigint('created_by', { mode: 'number' }).notNull(),
+  firstPeriod: period('first_period').notNull(),
+  weeks: smallint().notNull(),
 })
