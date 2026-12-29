@@ -11,6 +11,7 @@ pnpm install                           # dependências
 pnpm db:up                             # Postgres no Docker, porta 5433
 pnpm db:migrate                        # aplica as migrations no banco de desenvolvimento
 pnpm dev                               # http://localhost:3333, documentação em /docs
+pnpm notifications                     # envia os avisos por e-mail; `--once` envia e termina
 pnpm test                              # tudo
 pnpm exec vitest run test/bookings     # um arquivo
 pnpm typecheck
@@ -36,6 +37,7 @@ pnpm lint                              # `pnpm format` corrige
 - `src/modules/bookings/pricing.ts`: confere o funcionamento e calcula o preço da reserva.
 - `src/modules/free-slots/routes.ts`: horários livres por dia, com as contas de `pricing.ts`.
 - `src/modules/cancellation-policy/routes.ts`: prazo de cada arena para o cliente cancelar.
+- `src/modules/notifications/`: `notify.ts` grava os avisos e tem os textos, `send.ts` cria os lembretes e envia os e-mails, `routes.ts` é a lista da conta. `src/send-notifications.ts` é o processo de envio.
 - `src/weekly.ts`: formato e validação das faixas semanais de `opening_hours` e `price_rules`.
 - `.github/workflows/ci.yml`: lint, typecheck e testes no GitHub.
 - `src/app.ts`: registro dos módulos e tratamento de erros.
@@ -54,10 +56,11 @@ pnpm lint                              # `pnpm format` corrige
 - **O banco garante a regra.** Para unicidade e conflito, tente gravar e traduza a constraint com `violatesConstraint`. Não consulte antes para decidir, porque duas requisições simultâneas passariam.
 - **Erros esperados** usam `AppError(status, 'CODE_ESTAVEL', 'Mensagem.')`. O resto vira 500 no handler de `src/app.ts`.
 - **Horários** entram com fuso obrigatório e saem em UTC. Períodos são `[início, fim)`. Dia da semana e horário de funcionamento valem no fuso da arena (`arenas.timezone`).
-- **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência nem de reservas ativas. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
+- **Limites de reserva** valem só para locação feita em `POST /bookings`. A equipe não tem limite de antecedência, de reservas ativas nem de reservas por dia. Quem contar as reservas de um cliente trava a linha dele em `users`, sempre depois da quadra.
 - **Funcionamento e preço** valem para toda locação, inclusive da equipe: sem horário ou sem preço em todo o período, a reserva é recusada. As rotas trocam a semana inteira, com a arena (horário) ou a quadra (preço) travada, porque o banco não impede faixas sobrepostas. O valor fica gravado na reserva e não muda depois.
 - **Cancelamento:** o cliente cancela até `arenas.cancellation_notice_hours` antes do início, e a equipe a qualquer momento. Todo código que cancela grava `canceled_at` e `canceled_by` junto com o status, com a reserva travada. Repetir o cancelamento não muda quem cancelou.
 - **Reserva fixa:** só a equipe cria. `recurring_bookings` guarda a série, e cada semana é uma linha em `bookings` com `recurring_booking_id`, que é o que ocupa a quadra, tem preço e se cancela. Semana ocupada é pulada com `ON CONFLICT DO NOTHING`. Essas linhas não contam no limite de reservas ativas. A série não tem status: acabou quando não sobra semana ativa.
+- **Avisos:** a rota chama uma função de `notify.ts` com o `tx` da mudança e nunca envia e-mail ela mesma. Cada pessoa avisada é uma linha em `notifications`, que é ao mesmo tempo o item da lista e a fila de envio (`email_due_at` vazio quer dizer que não há o que enviar). O texto é gravado pronto. Mudança que se repete sem efeito não avisa, e uma série gera um aviso só. Os códigos de `/auth` não passam por aqui, porque a pessoa está esperando.
 - **Horários livres** seguem as regras de `POST /bookings`. Ao mudar uma regra de reserva, mude também `listFreeSlots`.
 - **Datas nos testes** de reserva são relativas a hoje (`nextWeek` em `test/helpers.ts`). Uma data fixa passa a falhar quando fica no passado.
 - **Dinheiro** é inteiro em centavos (`price_cents`).
@@ -68,6 +71,6 @@ pnpm lint                              # `pnpm format` corrige
 ## Cuidados
 
 - Antes de publicar, siga "Antes de publicar" no `README.md`.
-- Rota nova que confere senha ou código, ou que envia e-mail, precisa de `hitRateLimit`.
+- Rota nova que confere senha ou código, ou que envia e-mail, precisa de `hitRateLimit`. Se o e-mail for um aviso, confira que ninguém consegue disparar muitos em sequência.
 - Se a pasta não tiver `.git`, não há como desfazer. Avise antes de apagar ou reescrever arquivos.
 - Ao concluir algo da lista "Ainda não tem" do `README.md`, atualize a lista.

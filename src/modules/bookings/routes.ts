@@ -17,6 +17,7 @@ import { formatPeriod } from '../../db/period.ts'
 import { arenas, bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { findNoticeHours } from '../cancellation-policy/routes.ts'
+import { notifyBookingCanceled, notifyBookingCreated } from '../notifications/notify.ts'
 import { bookingLimits } from './limits.ts'
 import { assertArenaOpen, calculatePrice } from './pricing.ts'
 import {
@@ -64,7 +65,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
           if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
           await assertArenaOpen(tx, arenaId, period)
           const priceCents = await calculatePrice(tx, arenaId, courtId, period)
-          if (isCustomer) await assertBelowActiveLimit(tx, arenaId, user.id)
+          if (isCustomer) await assertBelowLimits(tx, arenaId, user.id)
 
           const [booking] = await tx
             .insert(bookings)
@@ -79,6 +80,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
             })
             .returning()
           if (!booking) throw new Error('INSERT não devolveu a reserva')
+          if (isCustomer) await notifyBookingCreated(tx, booking)
           return booking
         })
         return reply.status(201).send(toResponse(created))
@@ -203,6 +205,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
           .where(isBooking)
           .returning()
         if (!updated) throw new Error('UPDATE não devolveu a reserva')
+        await notifyBookingCanceled(tx, updated, { id: user.id, name: user.name, isStaff })
         return updated
       })
       return toResponse(canceled)
@@ -256,7 +259,7 @@ export function assertWithinNotice(start: Date, noticeHours: number) {
   )
 }
 
-async function assertBelowActiveLimit(
+async function assertBelowLimits(
   tx: Pick<Db, 'select' | '$count'>,
   arenaId: number,
   userId: number,
@@ -283,6 +286,25 @@ async function assertBelowActiveLimit(
       409,
       'BOOKING_LIMIT_REACHED',
       `Você já tem ${maxActivePerCustomer} reservas ativas nesta arena.`,
+    )
+  }
+
+  // Cada cancelamento avisa a equipe toda por e-mail: reservar e cancelar sem parar encheria
+  // a caixa dela. Por isso as canceladas contam aqui, em todas as arenas.
+  const today = await tx.$count(
+    bookings,
+    and(
+      eq(bookings.bookedBy, userId),
+      isNull(bookings.recurringBookingId),
+      sql`${bookings.createdAt} > now() - interval '24 hours'`,
+    ),
+  )
+  const { maxPerDay } = bookingLimits
+  if (today >= maxPerDay) {
+    throw new AppError(
+      429,
+      'DAILY_BOOKING_LIMIT_REACHED',
+      `Você já fez ${maxPerDay} reservas nas últimas 24 horas. Tente mais tarde.`,
     )
   }
 }

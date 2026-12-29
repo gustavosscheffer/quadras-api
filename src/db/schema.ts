@@ -25,6 +25,7 @@ export const users = pgTable('users', {
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   phone: text(),
   platformAdmin: boolean('platform_admin').notNull().default(false),
+  bookingReminders: boolean('booking_reminders').notNull().default(true),
 })
 
 export const emailCodePurpose = pgEnum('email_code_purpose', ['verify_email', 'reset_password'])
@@ -157,4 +158,32 @@ export const recurringBookings = pgTable('recurring_bookings', {
   createdBy: bigint('created_by', { mode: 'number' }).notNull(),
   firstPeriod: period('first_period').notNull(),
   weeks: smallint().notNull(),
+})
+
+export const notificationKind = pgEnum('notification_kind', [
+  'booking_created',
+  'recurring_booking_created',
+  'booking_canceled',
+  'recurring_booking_canceled',
+  'booking_reminder',
+  'arena_submitted',
+  'arena_approved',
+  'arena_rejected',
+])
+
+export const notifications = pgTable('notifications', {
+  id: id(),
+  userId: bigint('user_id', { mode: 'number' }).notNull(),
+  kind: notificationKind().notNull(),
+  title: text().notNull(),
+  body: text().notNull(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  bookingId: bigint('booking_id', { mode: 'number' }),
+  recurringBookingId: bigint('recurring_booking_id', { mode: 'number' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  emailDueAt: timestamp('email_due_at', { withTimezone: true }).defaultNow(),
+  emailAttempts: smallint('email_attempts').notNull().default(0),
+  emailedAt: timestamp('emailed_at', { withTimezone: true }),
+  emailError: text('email_error'),
 })

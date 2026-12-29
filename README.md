@@ -19,6 +19,8 @@ pnpm dev
 
 A API sobe em http://localhost:3333 e a documentação em http://localhost:3333/docs.
 
+Para os [avisos](#avisos) saírem por e-mail, deixe também `pnpm notifications` rodando em outro terminal.
+
 O `db:seed` cria a conta `dona@exemplo.com`, senha `quadras123`, dona da Arena Exemplo, que abre
 todo dia das 6h às 23h. Pode ser rodado de novo: ele só completa o que falta.
 
@@ -140,9 +142,11 @@ cidade, estado e telefone. Não precisa de login.
 | Horário que já passou          | não              | não              |
 | Antecedência máxima            | 30 dias          | sem limite       |
 | Reservas ativas ao mesmo tempo | 3 por arena      | sem limite       |
+| Reservas feitas em 24 horas    | 20               | sem limite       |
 
 Uma reserva deixa de contar como ativa quando termina ou é cancelada. As semanas de uma
-[reserva fixa](#reservas-fixas) não contam. Os valores ficam em
+[reserva fixa](#reservas-fixas) não contam. O limite de 24 horas soma todas as arenas e conta também as
+canceladas, para ninguém encher a equipe de avisos reservando e cancelando. Os valores ficam em
 `src/modules/bookings/limits.ts` e valem para todas as arenas.
 
 ## Horário de funcionamento e preço
@@ -229,6 +233,44 @@ quadra, com o preço de cada horário. Não precisa de login.
 - Além de 30 dias, a lista vem vazia. A equipe da arena, se mandar o token, vê qualquer data.
 - Quem já tem 3 reservas ativas vê os horários, mas a reserva é recusada.
 
+## Avisos
+
+| O que aconteceu                        | Quem é avisado                 |
+| -------------------------------------- | ------------------------------ |
+| Reserva feita pelo cliente             | o cliente                      |
+| Reserva fixa criada pela equipe        | o cliente (um aviso por série) |
+| Cancelamento pela equipe               | o cliente                      |
+| Cancelamento pelo cliente              | toda a equipe da arena         |
+| Faltam 3 horas para o jogo             | o cliente                      |
+| Arena nova, ou corrigida após a recusa | administradores da plataforma  |
+| Arena aprovada ou recusada             | donos da arena                 |
+
+A equipe não é avisada das reservas que ela mesma faz ou cancela no próprio nome, nem recebe lembrete
+delas. Quem reserva com menos de 3 horas de antecedência recebe só a confirmação.
+
+**Na conta:** `GET /notifications` lista os avisos e diz quantos não foram lidos (`?unread=true` mostra só
+esses). `POST /notifications/:id/read` marca um como lido, e `POST /notifications/read-all`, todos.
+O lembrete se desliga em `PUT /notifications/settings` com `{ "bookingReminders": false }`.
+
+**Por e-mail:** a API só grava o aviso no banco, junto com a mudança. Quem envia é outro processo:
+
+```bash
+pnpm notifications          # fica rodando e olha o banco a cada 10 segundos
+pnpm notifications --once   # envia o que está pendente e termina
+```
+
+- Sem `SMTP_URL`, o e-mail aparece no terminal desse processo e conta como enviado.
+- Se o envio falhar, ele tenta de novo depois de 2 min, 10 min, 1 h, 6 h e 24 h. Depois disso desiste do
+  e-mail, e o aviso continua na lista da conta. O erro fica em `notifications.email_error`.
+- Com o processo parado, os avisos se acumulam e saem quando ele voltar. Lembrete de jogo que já começou
+  ou foi cancelado não sai.
+- Em casos raros, um e-mail pode chegar repetido: se o processo cair logo depois de enviar.
+
+Em hospedagem sem processo sempre ligado, defina `CRON_SECRET` e chame
+`GET /notifications/send` de tempos em tempos, com `Authorization: Bearer <CRON_SECRET>`. O lembrete só
+funciona bem se a chamada for frequente, por exemplo a cada 10 minutos. O agendador do plano gratuito da
+Vercel roda só uma vez por dia, então lá é preciso um agendador de fora.
+
 ## Testes
 
 ```bash
@@ -260,10 +302,11 @@ As migrations são escritas à mão porque o Drizzle não gera `EXCLUDE`. Para c
 - Defina `SMTP_URL` e `EMAIL_FROM`. Sem eles, ninguém recebe o código de confirmação.
 - Se houver um proxy ou balanceador na frente, defina `TRUST_PROXY` com os IPs dele.
 - Não rode o `db:seed`: a senha da conta de exemplo é pública.
+- Deixe `pnpm notifications` rodando, ou agende a chamada de `GET /notifications/send` ([avisos](#avisos)).
 - Crie sua conta, confirme o e-mail e rode `pnpm db:make-admin` com ela no banco de produção.
 
 ## Ainda não tem
 
-- Aviso por e-mail de arena nova e do resultado da aprovação.
+- Avisos por WhatsApp e no celular.
 - Pagamento.
 - Rotas de professores, turmas, reposição e convites (as tabelas já existem).

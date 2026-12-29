@@ -57,6 +57,13 @@
       "when": 1798567826592,
       "tag": "0007_reservas_fixas",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798568626843,
+      "tag": "0008_notificacoes",
+      "breakpoints": true
     }
   ]
 }

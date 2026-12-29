@@ -7,6 +7,7 @@ const schema = z.object({
   SMTP_URL: z.url({ protocol: /^smtps?$/ }).optional(),
   EMAIL_FROM: z.string().min(1).default('Quadras <nao-responda@localhost>'),
   TRUST_PROXY: z.string().min(1).optional(),
+  CRON_SECRET: z.string().min(16).optional(),
 })
 
 const parsed = schema.safeParse(process.env)

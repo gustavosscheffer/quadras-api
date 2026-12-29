@@ -9,6 +9,7 @@ const app = await buildApp({
   sendEmail: createSendEmail({ url: env.SMTP_URL, from: env.EMAIL_FROM }),
   logLevel: env.LOG_LEVEL,
   trustProxy: env.TRUST_PROXY,
+  cronSecret: env.CRON_SECRET,
 })
 app.addHook('onClose', close)
 

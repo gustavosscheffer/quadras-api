@@ -6,6 +6,8 @@ export const bookingLimits = {
   maxDaysAhead: 30,
   /** Reservas do cliente na arena que ainda não terminaram. A equipe não tem esse limite. */
   maxActivePerCustomer: 3,
+  /** Reservas que o cliente consegue fazer em 24 horas, contando as que cancelou. */
+  maxPerDay: 20,
 }
 
 /** Quantas semanas uma reserva fixa pode ter. Só a equipe cria. */

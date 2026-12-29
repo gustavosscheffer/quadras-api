@@ -19,13 +19,20 @@ import { courtRoutes } from './modules/courts/routes.ts'
 import { freeSlotRoutes } from './modules/free-slots/routes.ts'
 import { healthRoutes } from './modules/health/routes.ts'
 import { memberRoutes } from './modules/members/routes.ts'
+import { notificationRoutes } from './modules/notifications/routes.ts'
 import { openingHoursRoutes } from './modules/opening-hours/routes.ts'
 import { priceRoutes } from './modules/prices/routes.ts'
 import { recurringBookingRoutes } from './modules/recurring-bookings/routes.ts'
 
-type Options = { db: Db; sendEmail: SendEmail; logLevel: string; trustProxy?: string }
+type Options = {
+  db: Db
+  sendEmail: SendEmail
+  logLevel: string
+  trustProxy?: string
+  cronSecret?: string
+}
 
-export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options) {
+export async function buildApp({ db, sendEmail, logLevel, trustProxy, cronSecret }: Options) {
   // Sem `trustProxy` o Fastify ignora X-Forwarded-For, que qualquer cliente pode inventar.
   const app = Fastify({ logger: { level: logLevel }, trustProxy })
   app.setValidatorCompiler(validatorCompiler)
@@ -68,6 +75,7 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options)
 
   await app.register(healthRoutes, { db })
   await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
+  await app.register(notificationRoutes, { db, sendEmail, cronSecret, prefix: '/notifications' })
   await app.register(adminRoutes, { db, prefix: '/admin' })
   await app.register(arenaRoutes, { db, prefix: '/arenas' })
   await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })

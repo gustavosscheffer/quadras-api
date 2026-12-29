@@ -17,6 +17,7 @@ import {
 } from '../bookings/routes.ts'
 import { arenaParamsSchema } from '../bookings/schemas.ts'
 import { findNoticeHours } from '../cancellation-policy/routes.ts'
+import { notifySeriesCanceled, notifySeriesCreated } from '../notifications/notify.ts'
 import {
   canceledRecurringBookingSchema,
   createdRecurringBookingSchema,
@@ -101,6 +102,8 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
         }
         const starts = new Set(booked.map((b) => b.period.start.getTime()))
         const skipped = periods.filter((p) => !starts.has(p.start.getTime()))
+        // Um aviso para a série toda, e não um por semana.
+        if (customer.id !== user.id) await notifySeriesCreated(tx, series, booked, skipped)
         return { series, booked, skipped }
       })
       return reply.status(201).send({
@@ -229,6 +232,8 @@ export async function recurringBookingRoutes(instance: FastifyInstance, { db }: 
             ),
           )
           .returning()
+        const actor = { id: user.id, name: user.name, isStaff }
+        await notifySeriesCanceled(tx, series, canceled, kept, actor)
         return { canceled: canceled.toSorted((a, b) => a.id - b.id), kept }
       })
       return { canceled: result.canceled.map(toBooking), kept: result.kept.map(toBooking) }

@@ -7,6 +7,7 @@ import type { Db } from '../../db/client.ts'
 import { arenaStatus, arenas, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { registrationResponse } from '../arenas/routes.ts'
+import { notifyArenaReviewed } from '../notifications/notify.ts'
 
 const id = z.coerce.number().int().positive()
 const arenaParamsSchema = z.object({ arenaId: id })
@@ -196,6 +197,7 @@ async function reviewArena(db: Db, arenaId: number, adminId: number, reason: str
       .where(eq(arenas.id, arenaId))
       .returning()
     if (!reviewed) throw new Error('UPDATE não devolveu a arena')
+    await notifyArenaReviewed(tx, reviewed)
     return reviewed
   })
 }

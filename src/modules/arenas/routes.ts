@@ -9,6 +9,7 @@ import { violatesConstraint } from '../../db/errors.ts'
 import { arenaMembers, arenaStatus, arenas } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { hitRateLimit } from '../../rate-limit.ts'
+import { notifyArenaSubmitted } from '../notifications/notify.ts'
 
 // Só nomes de região: em fusos como "+03:00", o Postgres inverte o sinal.
 const timezones = new Set(Intl.supportedValuesOf('timeZone'))
@@ -141,6 +142,7 @@ export async function arenaRoutes(instance: FastifyInstance, { db }: { db: Db })
           await tx
             .insert(arenaMembers)
             .values({ arenaId: arena.id, userId: user.id, role: 'owner' })
+          await notifyArenaSubmitted(tx, arena)
           return arena
         })
         return reply.status(201).send(created)
@@ -241,6 +243,7 @@ async function updateRegistration(db: Db, arenaId: number, changes: Partial<Regi
       .where(eq(arenas.id, arenaId))
       .returning()
     if (!updated) throw new Error('UPDATE não devolveu a arena')
+    if (arena.status === 'rejected') await notifyArenaSubmitted(tx, updated)
     return updated
   })
 }
