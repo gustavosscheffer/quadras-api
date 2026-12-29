@@ -19,7 +19,8 @@ pnpm dev
 
 A API sobe em http://localhost:3333 e a documentação em http://localhost:3333/docs.
 
-O `db:seed` cria a conta `dona@exemplo.com`, senha `quadras123`, dona da Arena Exemplo.
+O `db:seed` cria a conta `dona@exemplo.com`, senha `quadras123`, dona da Arena Exemplo, que abre
+todo dia das 6h às 23h. Pode ser rodado de novo: ele só completa o que falta.
 
 ## Login e permissões
 
@@ -42,6 +43,7 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 | Ver quadras e horários ocupados (nem precisa de login) | sim     | sim      | sim     | sim  |
 | Reservar e cancelar as próprias reservas               | sim     | sim      | sim     | sim  |
 | Cancelar qualquer reserva da arena                     |         | sim      | sim     | sim  |
+| Definir horário de funcionamento e preços              |         |          | sim     | sim  |
 | Cadastrar quadra e ver a equipe                        |         |          | sim     | sim  |
 | Mudar a equipe                                         |         |          |         | sim  |
 
@@ -58,6 +60,35 @@ Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
 Uma reserva deixa de contar como ativa quando termina ou é cancelada. Os valores ficam em
 `src/modules/bookings/limits.ts` e valem para todas as arenas.
+
+## Horário de funcionamento e preço
+
+`PUT /arenas/:arenaId/opening-hours` define a semana inteira. Dia que não aparece fica fechado, e um
+dia pode ter mais de uma faixa:
+
+```json
+[
+  { "weekday": 1, "opensAt": "06:00", "closesAt": "12:00" },
+  { "weekday": 1, "opensAt": "14:00", "closesAt": "24:00" }
+]
+```
+
+`PUT /arenas/:arenaId/courts/:courtId/prices` define o preço por hora da quadra, em centavos:
+
+```json
+[
+  { "weekday": 1, "startsAt": "06:00", "endsAt": "17:00", "pricePerHourCents": 8000 },
+  { "weekday": 1, "startsAt": "17:00", "endsAt": "24:00", "pricePerHourCents": 12000 }
+]
+```
+
+- `weekday` vai de 0 (domingo) a 6 (sábado), e as horas valem no fuso da arena.
+- Quem fecha depois da meia-noite usa `24:00` e continua no dia seguinte a partir de `00:00`.
+- Cada envio substitui o anterior. Reservas já feitas não mudam, nem o valor delas.
+- Sem horário (`ARENA_CLOSED`) ou sem preço (`PRICE_NOT_SET`) em todo o período, a reserva é
+  recusada, inclusive para a equipe. Para não cobrar, cadastre preço 0.
+- Uma reserva que passa por duas faixas de preço paga cada trecho pelo valor da sua faixa. O total
+  vem em `priceCents`.
 
 ## Testes
 
@@ -94,5 +125,5 @@ As migrations são escritas à mão porque o Drizzle não gera `EXCLUDE`. Para c
 ## Ainda não tem
 
 - Rota para criar arena (só o `db:seed` cria).
-- Horário de funcionamento, preço e pagamento.
+- Pagamento.
 - Rotas de professores, turmas, reposição e convites (as tabelas já existem).

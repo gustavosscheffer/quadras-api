@@ -3,11 +3,23 @@ import { afterAll, beforeEach } from 'vitest'
 import { buildApp } from '../src/app.ts'
 import { createSession, type Role } from '../src/auth.ts'
 import { createDb } from '../src/db/client.ts'
-import { arenaMembers, arenas, courts, sports, users } from '../src/db/schema.ts'
+import {
+  arenaMembers,
+  arenas,
+  courts,
+  openingHours,
+  priceRules,
+  sports,
+  users,
+} from '../src/db/schema.ts'
 import type { Email } from '../src/email.ts'
 
 /** Data (AAAA-MM-DD) daqui a uma semana: sempre futura e dentro da antecedência permitida. */
 export const nextWeek = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+
+/** Preço por hora que `setPrice` usa em toda a semana. */
+export const PRICE_PER_HOUR = 10_000
+const week = [0, 1, 2, 3, 4, 5, 6]
 
 /** Sobe a aplicação contra o banco de teste, que é limpo antes de cada teste. */
 export async function setupApp() {
@@ -45,7 +57,22 @@ export async function setupApp() {
     return { id: user.id, email: user.email, headers: { authorization: `Bearer ${token}` } }
   }
 
-  /** Duas arenas com uma quadra e um dono cada, e um cliente sem vínculo com elas. */
+  /** Dá às quadras o mesmo preço em qualquer dia e hora. */
+  async function setPrice(...courtIds: number[]) {
+    await db.insert(priceRules).values(
+      courtIds.flatMap((courtId) =>
+        week.map((weekday) => ({
+          courtId,
+          weekday,
+          startsAt: '00:00',
+          endsAt: '24:00',
+          pricePerHourCents: PRICE_PER_HOUR,
+        })),
+      ),
+    )
+  }
+
+  /** Duas arenas com uma quadra e um dono cada, e um cliente sem vínculo com elas. Abrem 24 horas. */
   async function createFixture() {
     const [arena, otherArena] = await db
       .insert(arenas)
@@ -64,11 +91,19 @@ export async function setupApp() {
       ])
       .returning()
     if (!court || !otherCourt) throw new Error('Falha ao criar os dados de teste')
+    await db
+      .insert(openingHours)
+      .values(
+        [arena.id, otherArena.id].flatMap((arenaId) =>
+          week.map((weekday) => ({ arenaId, weekday, opensAt: '00:00', closesAt: '24:00' })),
+        ),
+      )
+    await setPrice(court.id, otherCourt.id)
     const owner = await createUser('dona', { arenaId: arena.id, role: 'owner' })
     const otherOwner = await createUser('outra-dona', { arenaId: otherArena.id, role: 'owner' })
     const customer = await createUser('cliente')
     return { arena, otherArena, sport, court, otherCourt, owner, otherOwner, customer }
   }
 
-  return { app, db, outbox, createFixture, createUser }
+  return { app, db, outbox, createFixture, createUser, setPrice }
 }

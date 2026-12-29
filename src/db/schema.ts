@@ -10,6 +10,7 @@ import {
   primaryKey,
   smallint,
   text,
+  time,
   timestamp,
 } from 'drizzle-orm/pg-core'
 import { period } from './period.ts'
@@ -90,6 +91,23 @@ export const courtSports = pgTable(
   },
   (t) => [primaryKey({ columns: [t.courtId, t.sportId] })],
 )
+
+export const openingHours = pgTable('opening_hours', {
+  id: id(),
+  arenaId: bigint('arena_id', { mode: 'number' }).notNull(),
+  weekday: smallint().notNull(),
+  opensAt: time('opens_at').notNull(),
+  closesAt: time('closes_at').notNull(),
+})
+
+export const priceRules = pgTable('price_rules', {
+  id: id(),
+  courtId: bigint('court_id', { mode: 'number' }).notNull(),
+  weekday: smallint().notNull(),
+  startsAt: time('starts_at').notNull(),
+  endsAt: time('ends_at').notNull(),
+  pricePerHourCents: integer('price_per_hour_cents').notNull(),
+})
 
 export const bookingKind = pgEnum('booking_kind', ['rental', 'class', 'block', 'tournament'])
 export const bookingStatus = pgEnum('booking_status', [

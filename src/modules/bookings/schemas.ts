@@ -40,4 +40,5 @@ export const bookingSchema = z.object({
   status: z.enum(bookingStatus.enumValues),
   startsAt: z.iso.datetime(),
   endsAt: z.iso.datetime(),
+  priceCents: z.number().int(),
 })

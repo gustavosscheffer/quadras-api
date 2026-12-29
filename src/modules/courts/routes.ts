@@ -112,7 +112,7 @@ export async function courtRoutes(instance: FastifyInstance, { db }: { db: Db })
   )
 }
 
-async function assertArenaExists(db: Db, arenaId: number) {
+export async function assertArenaExists(db: Db, arenaId: number) {
   const [arena] = await db.select({ id: arenas.id }).from(arenas).where(eq(arenas.id, arenaId))
   if (!arena) throw new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
 }

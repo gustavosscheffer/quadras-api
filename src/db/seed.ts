@@ -2,7 +2,16 @@ import { eq } from 'drizzle-orm'
 import { hashPassword } from '../auth.ts'
 import { env } from '../env.ts'
 import { createDb } from './client.ts'
-import { arenaMembers, arenas, courtSports, courts, sports, users } from './schema.ts'
+import {
+  arenaMembers,
+  arenas,
+  courtSports,
+  courts,
+  openingHours,
+  priceRules,
+  sports,
+  users,
+} from './schema.ts'
 
 const { db, close } = createDb(env.DATABASE_URL)
 
@@ -51,6 +60,25 @@ const [user] = await db
   .returning()
 if (user)
   await db.insert(arenaMembers).values({ arenaId: arena.id, userId: user.id, role: 'owner' })
+
+// Todo dia das 6h às 23h, e mais caro à noite. Não mexe no que já foi cadastrado.
+const week = [0, 1, 2, 3, 4, 5, 6]
+if ((await db.$count(openingHours, eq(openingHours.arenaId, arena.id))) === 0) {
+  await db
+    .insert(openingHours)
+    .values(
+      week.map((weekday) => ({ arenaId: arena.id, weekday, opensAt: '06:00', closesAt: '23:00' })),
+    )
+}
+for (const court of await db.select().from(courts).where(eq(courts.arenaId, arena.id))) {
+  if ((await db.$count(priceRules, eq(priceRules.courtId, court.id))) > 0) continue
+  await db.insert(priceRules).values(
+    week.flatMap((weekday) => [
+      { courtId: court.id, weekday, startsAt: '06:00', endsAt: '17:00', pricePerHourCents: 8000 },
+      { courtId: court.id, weekday, startsAt: '17:00', endsAt: '23:00', pricePerHourCents: 12000 },
+    ]),
+  )
+}
 
 await close()
 console.log(created ? 'Dados de exemplo criados.' : 'Os dados de exemplo já existiam.')

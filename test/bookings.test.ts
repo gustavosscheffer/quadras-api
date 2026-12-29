@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { bookings, courts } from '../src/db/schema.ts'
 import { bookingLimits } from '../src/modules/bookings/limits.ts'
-import { nextWeek, setupApp } from './helpers.ts'
+import { nextWeek, PRICE_PER_HOUR, setupApp } from './helpers.ts'
 
-const { app, db, createFixture, createUser } = await setupApp()
+const { app, db, createFixture, createUser, setPrice } = await setupApp()
 
 const at = (time: string) => `${nextWeek}T${time}:00-03:00`
 
@@ -47,6 +47,7 @@ describe('criar', () => {
       status: 'confirmed',
       startsAt: `${nextWeek}T21:00:00.000Z`,
       endsAt: `${nextWeek}T22:00:00.000Z`,
+      priceCents: PRICE_PER_HOUR,
     })
   })
 
@@ -220,6 +221,7 @@ describe('limites', () => {
       .insert(courts)
       .values(Array.from({ length: 20 }, (_, i) => ({ arenaId: arena.id, name: `Extra ${i}` })))
       .returning()
+    await setPrice(...rows.map((court) => court.id))
     const responses = await Promise.all(
       rows.map((court) => bookIn(customer, arena.id, court.id, DAY)),
     )

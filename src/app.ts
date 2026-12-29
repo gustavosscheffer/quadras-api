@@ -15,6 +15,8 @@ import { bookingRoutes } from './modules/bookings/routes.ts'
 import { courtRoutes } from './modules/courts/routes.ts'
 import { healthRoutes } from './modules/health/routes.ts'
 import { memberRoutes } from './modules/members/routes.ts'
+import { openingHoursRoutes } from './modules/opening-hours/routes.ts'
+import { priceRoutes } from './modules/prices/routes.ts'
 
 type Options = { db: Db; sendEmail: SendEmail; logLevel: string; trustProxy?: string }
 
@@ -62,7 +64,9 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options)
   await app.register(healthRoutes, { db })
   await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
   await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })
+  await app.register(openingHoursRoutes, { db, prefix: '/arenas/:arenaId/opening-hours' })
   await app.register(courtRoutes, { db, prefix: '/arenas/:arenaId/courts' })
+  await app.register(priceRoutes, { db, prefix: '/arenas/:arenaId/courts/:courtId/prices' })
   await app.register(bookingRoutes, { db, prefix: '/arenas/:arenaId/bookings' })
 
   return app

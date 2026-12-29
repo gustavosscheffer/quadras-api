@@ -9,6 +9,7 @@ import { formatPeriod } from '../../db/period.ts'
 import { bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { bookingLimits } from './limits.ts'
+import { assertArenaOpen, calculatePrice } from './pricing.ts'
 import {
   arenaParamsSchema,
   bookingParamsSchema,
@@ -50,6 +51,8 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
             .where(and(eq(courts.id, courtId), eq(courts.arenaId, arenaId)))
             .for('no key update')
           if (!court) throw new AppError(404, 'COURT_NOT_FOUND', 'Quadra não encontrada.')
+          await assertArenaOpen(tx, arenaId, period)
+          const priceCents = await calculatePrice(tx, arenaId, courtId, period)
           if (isCustomer) await assertBelowActiveLimit(tx, arenaId, user.id)
 
           const [booking] = await tx
@@ -61,6 +64,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
               status: 'confirmed',
               period,
               bookedBy: user.id,
+              priceCents,
             })
             .returning()
           if (!booking) throw new Error('INSERT não devolveu a reserva')
@@ -186,12 +190,13 @@ async function assertBelowActiveLimit(
   }
 }
 
-function toResponse({ id, courtId, status, period }: typeof bookings.$inferSelect) {
+function toResponse({ id, courtId, status, period, priceCents }: typeof bookings.$inferSelect) {
   return {
     id,
     courtId,
     status,
     startsAt: period.start.toISOString(),
     endsAt: period.end.toISOString(),
+    priceCents,
   }
 }
