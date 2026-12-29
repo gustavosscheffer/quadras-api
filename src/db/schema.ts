@@ -23,6 +23,7 @@ export const users = pgTable('users', {
   email: text().notNull(),
   passwordHash: text('password_hash').notNull(),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+  platformAdmin: boolean('platform_admin').notNull().default(false),
 })
 
 export const emailCodePurpose = pgEnum('email_code_purpose', ['verify_email', 'reset_password'])
@@ -51,12 +52,20 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 })
 
+export const arenaStatus = pgEnum('arena_status', ['pending', 'approved', 'rejected'])
+
 export const arenas = pgTable('arenas', {
   id: id(),
   name: text().notNull(),
   slug: text().notNull(),
   timezone: text().notNull().default('America/Sao_Paulo'),
   cancellationNoticeHours: integer('cancellation_notice_hours').notNull().default(24),
+  status: arenaStatus().notNull().default('pending'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  createdBy: bigint('created_by', { mode: 'number' }),
+  reviewedBy: bigint('reviewed_by', { mode: 'number' }),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  rejectionReason: text('rejection_reason'),
 })
 
 export const memberRole = pgEnum('member_role', ['owner', 'manager', 'reception'])

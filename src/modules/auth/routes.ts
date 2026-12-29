@@ -14,6 +14,7 @@ import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
 import {
   arenaMembers,
+  arenaStatus,
   arenas,
   type emailCodePurpose,
   emailCodes,
@@ -79,8 +80,15 @@ const sessionSchema = z.object({
   user: userSchema,
 })
 const meSchema = userSchema.extend({
+  platformAdmin: z.boolean(),
   arenas: z.array(
-    z.object({ id: z.number(), name: z.string(), role: z.enum(memberRole.enumValues) }),
+    z.object({
+      id: z.number(),
+      name: z.string(),
+      role: z.enum(memberRole.enumValues),
+      status: z.enum(arenaStatus.enumValues),
+      rejectionReason: z.string().nullable(),
+    }),
   ),
 })
 
@@ -331,7 +339,13 @@ export async function authRoutes(
     async (request) => {
       const user = await authenticate(db, request, { allowUnverified: true })
       const rows = await db
-        .select({ id: arenas.id, name: arenas.name, role: arenaMembers.role })
+        .select({
+          id: arenas.id,
+          name: arenas.name,
+          role: arenaMembers.role,
+          status: arenas.status,
+          rejectionReason: arenas.rejectionReason,
+        })
         .from(arenaMembers)
         .innerJoin(arenas, eq(arenas.id, arenaMembers.arenaId))
         .where(eq(arenaMembers.userId, user.id))

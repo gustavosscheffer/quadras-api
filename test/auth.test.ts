@@ -35,13 +35,19 @@ it('cria a conta, entra e mostra quem está logado', async () => {
   expect(login.json().token).not.toBe(signup.json().token)
 
   const response = await me(login.json().token)
-  expect(response.json()).toEqual({ ...signup.json().user, arenas: [] })
+  expect(response.json()).toEqual({
+    ...signup.json().user,
+    platformAdmin: false,
+    arenas: [],
+  })
 })
 
 it('mostra as arenas em que a pessoa trabalha', async () => {
   const { arena, owner } = await createFixture()
   const response = await app.inject({ url: '/auth/me', headers: owner.headers })
-  expect(response.json().arenas).toEqual([{ id: arena.id, name: 'Arena A', role: 'owner' }])
+  expect(response.json().arenas).toEqual([
+    { id: arena.id, name: 'Arena A', role: 'owner', status: 'approved', rejectionReason: null },
+  ])
 })
 
 it('não guarda senha nem token em texto puro', async () => {

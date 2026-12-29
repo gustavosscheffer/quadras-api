@@ -2,11 +2,11 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
+import { assertArenaVisible, authenticate, bearerAuth, findRole, forbidden } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
 import { formatPeriod } from '../../db/period.ts'
-import { bookings, courts, users } from '../../db/schema.ts'
+import { arenas, bookings, courts, users } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { findNoticeHours } from '../cancellation-policy/routes.ts'
 import { bookingLimits } from './limits.ts'
@@ -40,6 +40,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       const user = await authenticate(db, request)
       const period = { start: new Date(startsAt), end: new Date(endsAt) }
       const isCustomer = (await findRole(db, arenaId, user.id)) === null
+      await assertArenaApproved(db, arenaId)
       assertBookableStart(period.start, isCustomer)
 
       try {
@@ -96,6 +97,7 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
     async (request) => {
       const { arenaId } = request.params
       const { from, to, courtId } = request.query
+      await assertArenaVisible(db, request, arenaId)
       const interval = formatPeriod({ start: new Date(from), end: new Date(to) })
 
       const rows = await db
@@ -157,6 +159,17 @@ export async function bookingRoutes(instance: FastifyInstance, { db }: { db: Db 
       return toResponse(canceled)
     },
   )
+}
+
+/** Vale também para a equipe. Dispensa trava porque a aprovação não volta atrás. */
+async function assertArenaApproved(db: Db, arenaId: number) {
+  const approved = await db.$count(
+    arenas,
+    and(eq(arenas.id, arenaId), eq(arenas.status, 'approved')),
+  )
+  if (approved === 0) {
+    throw new AppError(409, 'ARENA_NOT_APPROVED', 'A arena ainda não foi aprovada.')
+  }
 }
 
 function assertBookableStart(start: Date, isCustomer: boolean) {

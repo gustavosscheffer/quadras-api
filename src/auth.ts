@@ -77,6 +77,7 @@ export async function authenticate(
         name: users.name,
         email: users.email,
         emailVerified: isNotNull(users.emailVerifiedAt).mapWith(Boolean),
+        platformAdmin: users.platformAdmin,
         tokenHash: sessions.tokenHash,
       })
       .from(sessions)
@@ -92,24 +93,59 @@ export async function authenticate(
 
 // Permissões por arena ----------------------------------------------------
 
-/** Papel da pessoa na equipe da arena, ou `null` se ela não faz parte. */
+/**
+ * Papel da pessoa na equipe da arena, ou `null` se ela não faz parte. Para quem é de
+ * fora, uma arena ainda não aprovada responde como se não existisse.
+ */
 export async function findRole(db: Db, arenaId: number, userId: number): Promise<Role | null> {
   const [row] = await db
-    .select({ role: arenaMembers.role })
+    .select({ role: arenaMembers.role, status: arenas.status })
     .from(arenas)
     .leftJoin(
       arenaMembers,
       and(eq(arenaMembers.arenaId, arenas.id), eq(arenaMembers.userId, userId)),
     )
     .where(eq(arenas.id, arenaId))
-  if (!row) throw new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
+  if (!row || (row.role === null && row.status !== 'approved')) throw arenaNotFound()
   return row.role
+}
+
+/**
+ * Toda rota pública de arena começa por aqui. A arena que não foi aprovada só aparece
+ * para a equipe dela e para os administradores da plataforma.
+ */
+export async function assertArenaVisible(db: Db, request: FastifyRequest, arenaId: number) {
+  const [arena] = await db
+    .select({ status: arenas.status })
+    .from(arenas)
+    .where(eq(arenas.id, arenaId))
+  if (!arena) throw arenaNotFound()
+  if (arena.status === 'approved') return
+  if (!request.headers.authorization) throw arenaNotFound()
+  const user = await authenticate(db, request, { allowUnverified: true })
+  // `findRole` responde 404 para quem não é da equipe.
+  if (!user.platformAdmin) await findRole(db, arenaId, user.id)
+}
+
+/** Para rotas públicas, em que não ser da equipe é normal. */
+export async function isStaff(db: Db, arenaId: number, userId: number) {
+  const isMember = and(eq(arenaMembers.arenaId, arenaId), eq(arenaMembers.userId, userId))
+  return (await db.$count(arenaMembers, isMember)) > 0
 }
 
 export async function assertRole(db: Db, arenaId: number, userId: number, allowed: Role[]) {
   const role = await findRole(db, arenaId, userId)
   if (!role || !allowed.includes(role)) throw forbidden()
 }
+
+/** Autentica e exige um administrador da plataforma, que não depende de arena. */
+export async function authenticateAdmin(db: Db, request: FastifyRequest) {
+  const user = await authenticate(db, request)
+  if (!user.platformAdmin) throw forbidden()
+  return user
+}
+
+export const arenaNotFound = () => new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
 
 export const forbidden = () =>
   new AppError(403, 'FORBIDDEN', 'Você não tem permissão para fazer isso.')

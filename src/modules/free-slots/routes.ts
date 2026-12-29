@@ -2,13 +2,12 @@ import { and, asc, eq, gte, inArray, notExists, type SQL, sql } from 'drizzle-or
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { authenticate, findRole } from '../../auth.ts'
+import { assertArenaVisible, authenticate, isStaff } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { arenas, bookings, courts } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 import { bookingLimits, slotStepMinutes } from '../bookings/limits.ts'
 import { selectOpenTime, selectPrice } from '../bookings/pricing.ts'
-import { assertArenaExists } from '../courts/routes.ts'
 
 const id = z.coerce.number().int().positive()
 const { minMinutes, maxMinutes, maxDaysAhead } = bookingLimits
@@ -63,11 +62,11 @@ export async function freeSlotRoutes(instance: FastifyInstance, { db }: { db: Db
     async (request) => {
       const { arenaId } = request.params
       const { date, minutes, courtId } = request.query
-      await assertArenaExists(db, arenaId)
+      await assertArenaVisible(db, request, arenaId)
       const user = request.headers.authorization
         ? await authenticate(db, request, { allowUnverified: true })
         : null
-      const isStaff = user !== null && (await findRole(db, arenaId, user.id)) !== null
+      const seesAnyDate = user !== null && (await isStaff(db, arenaId, user.id))
 
       const found = await db
         .select({ id: courts.id, name: courts.name })
@@ -89,7 +88,7 @@ export async function freeSlotRoutes(instance: FastifyInstance, { db }: { db: Db
         courtIds: found.map((c) => c.id),
         date,
         minutes,
-        isStaff,
+        isStaff: seesAnyDate,
       })
       return found.map((court) => ({
         courtId: court.id,
@@ -152,6 +151,7 @@ function listFreeSlots(db: Db, { arenaId, courtIds, date, minutes, isStaff }: Se
     .where(
       and(
         eq(courts.arenaId, arenaId),
+        eq(arenas.status, 'approved'),
         inArray(courts.id, courtIds),
         sql`slot_start >= ${now.toISOString()}::timestamptz`,
         isStaff ? undefined : sql`slot_start <= ${latest.toISOString()}::timestamptz`,

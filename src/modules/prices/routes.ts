@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertRole, authenticate, bearerAuth } from '../../auth.ts'
+import { assertArenaVisible, assertRole, authenticate, bearerAuth } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { courts, priceRules } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
@@ -47,6 +47,7 @@ export async function priceRoutes(instance: FastifyInstance, { db }: { db: Db })
     },
     async (request) => {
       const { arenaId, courtId } = request.params
+      await assertArenaVisible(db, request, arenaId)
       const [court] = await db
         .select({ id: courts.id })
         .from(courts)

@@ -36,6 +36,13 @@
       "when": 1798559348926,
       "tag": "0004_prazo_de_cancelamento",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798562652912,
+      "tag": "0005_aprovacao_de_arenas",
+      "breakpoints": true
     }
   ]
 }

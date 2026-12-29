@@ -10,6 +10,8 @@ import {
 import type { Db } from './db/client.ts'
 import type { SendEmail } from './email.ts'
 import { AppError } from './errors.ts'
+import { adminRoutes } from './modules/admin/routes.ts'
+import { arenaRoutes } from './modules/arenas/routes.ts'
 import { authRoutes } from './modules/auth/routes.ts'
 import { bookingRoutes } from './modules/bookings/routes.ts'
 import { cancellationPolicyRoutes } from './modules/cancellation-policy/routes.ts'
@@ -65,6 +67,8 @@ export async function buildApp({ db, sendEmail, logLevel, trustProxy }: Options)
 
   await app.register(healthRoutes, { db })
   await app.register(authRoutes, { db, sendEmail, prefix: '/auth' })
+  await app.register(adminRoutes, { db, prefix: '/admin' })
+  await app.register(arenaRoutes, { db, prefix: '/arenas' })
   await app.register(memberRoutes, { db, prefix: '/arenas/:arenaId/members' })
   await app.register(openingHoursRoutes, { db, prefix: '/arenas/:arenaId/opening-hours' })
   await app.register(cancellationPolicyRoutes, {

@@ -13,6 +13,7 @@
     "db:down": "docker compose down",
     "db:migrate": "node --env-file=.env src/db/migrate.ts",
     "db:new-migration": "drizzle-kit generate --custom --name",
+    "db:make-admin": "node --env-file=.env src/db/make-admin.ts",
     "db:seed": "node --env-file=.env src/db/seed.ts",
     "test": "vitest run",
     "test:watch": "vitest",

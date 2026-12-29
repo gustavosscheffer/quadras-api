@@ -2,10 +2,15 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertRole, authenticate, bearerAuth } from '../../auth.ts'
+import {
+  arenaNotFound,
+  assertArenaVisible,
+  assertRole,
+  authenticate,
+  bearerAuth,
+} from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { arenas } from '../../db/schema.ts'
-import { AppError } from '../../errors.ts'
 import { bookingLimits } from '../bookings/limits.ts'
 
 const paramsSchema = z.object({ arenaId: z.coerce.number().int().positive() })
@@ -33,7 +38,11 @@ export async function cancellationPolicyRoutes(instance: FastifyInstance, { db }
         response: { 200: policySchema },
       },
     },
-    async (request) => ({ noticeHours: await findNoticeHours(db, request.params.arenaId) }),
+    async (request) => {
+      const { arenaId } = request.params
+      await assertArenaVisible(db, request, arenaId)
+      return { noticeHours: await findNoticeHours(db, arenaId) }
+    },
   )
 
   app.put(
@@ -69,6 +78,6 @@ export async function findNoticeHours(db: Pick<Db, 'select'>, arenaId: number) {
     .select({ noticeHours: arenas.cancellationNoticeHours })
     .from(arenas)
     .where(eq(arenas.id, arenaId))
-  if (!arena) throw new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
+  if (!arena) throw arenaNotFound()
   return arena.noticeHours
 }

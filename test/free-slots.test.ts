@@ -247,7 +247,10 @@ it('mostra só as quadras ativas da arena e filtra por quadra', async () => {
 })
 
 it('responde vazio para arena sem quadra e 404 para arena inexistente', async () => {
-  const [empty] = await db.insert(arenas).values({ name: 'Vazia', slug: 'vazia' }).returning()
+  const [empty] = await db
+    .insert(arenas)
+    .values({ name: 'Vazia', slug: 'vazia', status: 'approved' })
+    .returning()
   expect((await search(empty?.id ?? 0, { date: nextWeek })).json()).toEqual([])
   const response = await search(999, { date: nextWeek })
   expect(response.statusCode).toBe(404)

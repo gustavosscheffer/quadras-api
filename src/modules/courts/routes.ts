@@ -3,10 +3,10 @@ import { and, asc, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertRole, authenticate, bearerAuth } from '../../auth.ts'
+import { assertArenaVisible, assertRole, authenticate, bearerAuth } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { violatesConstraint } from '../../db/errors.ts'
-import { arenas, courtSports, courts, sports } from '../../db/schema.ts'
+import { courtSports, courts, sports } from '../../db/schema.ts'
 import { AppError } from '../../errors.ts'
 
 const paramsSchema = z.object({ arenaId: z.coerce.number().int().positive() })
@@ -42,7 +42,7 @@ export async function courtRoutes(instance: FastifyInstance, { db }: { db: Db })
     },
     async (request) => {
       const { arenaId } = request.params
-      await assertArenaExists(db, arenaId)
+      await assertArenaVisible(db, request, arenaId)
 
       const rows = await db
         .select()
@@ -110,9 +110,4 @@ export async function courtRoutes(instance: FastifyInstance, { db }: { db: Db })
       }
     },
   )
-}
-
-export async function assertArenaExists(db: Db, arenaId: number) {
-  const [arena] = await db.select({ id: arenas.id }).from(arenas).where(eq(arenas.id, arenaId))
-  if (!arena) throw new AppError(404, 'ARENA_NOT_FOUND', 'Arena não encontrada.')
 }

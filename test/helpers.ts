@@ -77,8 +77,8 @@ export async function setupApp() {
     const [arena, otherArena] = await db
       .insert(arenas)
       .values([
-        { name: 'Arena A', slug: 'a' },
-        { name: 'Arena B', slug: 'b' },
+        { name: 'Arena A', slug: 'a', status: 'approved' },
+        { name: 'Arena B', slug: 'b', status: 'approved' },
       ])
       .returning()
     const [sport] = await db.insert(sports).values({ name: 'Beach tennis' }).returning()

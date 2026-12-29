@@ -21,7 +21,7 @@ const owner = { email: 'dona@exemplo.com', password: 'quadras123' }
 const created = await db.transaction(async (tx) => {
   const [arena] = await tx
     .insert(arenas)
-    .values({ name: 'Arena Exemplo', slug: 'arena-exemplo' })
+    .values({ name: 'Arena Exemplo', slug: 'arena-exemplo', status: 'approved' })
     .onConflictDoNothing()
     .returning()
   if (!arena) return false

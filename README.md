@@ -51,6 +51,41 @@ A recuperação de senha aceita 20 pedidos por hora por IP.
 
 Os papéis valem por arena: quem é dono de uma é cliente nas outras.
 
+## Criar e aprovar arenas
+
+Qualquer conta confirmada cria uma arena em `POST /arenas` e vira dona dela:
+
+```json
+{ "name": "Arena Praia Norte", "slug": "praia-norte" }
+```
+
+A arena nasce pendente. O dono já pode cadastrar quadras, horário, preços e equipe, mas ela não
+aparece para os clientes (404) nem recebe reservas (`ARENA_NOT_APPROVED`). A situação e o motivo de
+uma recusa aparecem para a equipe em `GET /auth/me`.
+
+Quem aprova é o administrador da plataforma, um nível à parte dos papéis de arena:
+
+| Rota                                  | O que faz                                         |
+| ------------------------------------- | ------------------------------------------------- |
+| `GET /admin/arenas?status=pending`    | Lista as arenas pendentes, aprovadas ou recusadas |
+| `POST /admin/arenas/:arenaId/approve` | Aprova uma arena pendente ou recusada             |
+| `POST /admin/arenas/:arenaId/reject`  | Recusa, com um motivo: `{ "reason": "..." }`      |
+| `GET /admin/admins`                   | Lista os administradores                          |
+| `POST /admin/admins`                  | Dá o nível a outra conta: `{ "email": "..." }`    |
+| `DELETE /admin/admins/:userId`        | Tira o nível de alguém, menos do último           |
+
+O primeiro administrador só pode ser criado por quem tem acesso ao banco. Crie a conta, confirme o
+e-mail e rode:
+
+```bash
+pnpm db:make-admin voce@exemplo.com
+```
+
+- O administrador vê as arenas pendentes, mas não muda nada dentro delas.
+- Uma arena aprovada não pode mais ser recusada.
+- Cada conta cria no máximo 10 arenas por dia.
+- `slug` é um nome único, com letras sem acento, números e hífen. `timezone` é opcional.
+
 ## Limites de reserva
 
 | Regra                          | Cliente          | Equipe da arena  |
@@ -151,9 +186,11 @@ As migrations são escritas à mão porque o Drizzle não gera `EXCLUDE`. Para c
 - Defina `SMTP_URL` e `EMAIL_FROM`. Sem eles, ninguém recebe o código de confirmação.
 - Se houver um proxy ou balanceador na frente, defina `TRUST_PROXY` com os IPs dele.
 - Não rode o `db:seed`: a senha da conta de exemplo é pública.
+- Crie sua conta, confirme o e-mail e rode `pnpm db:make-admin` com ela no banco de produção.
 
 ## Ainda não tem
 
-- Rota para criar arena (só o `db:seed` cria).
+- Lista pública de arenas, para o cliente encontrar uma.
+- Aviso por e-mail de arena nova e do resultado da aprovação.
 - Pagamento.
 - Rotas de professores, turmas, reposição e convites (as tabelas já existem).

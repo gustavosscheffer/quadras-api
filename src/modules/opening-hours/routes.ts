@@ -2,7 +2,7 @@ import { asc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import type { ZodTypeProvider } from 'fastify-type-provider-zod'
 import { z } from 'zod'
-import { assertRole, authenticate, bearerAuth } from '../../auth.ts'
+import { assertArenaVisible, assertRole, authenticate, bearerAuth } from '../../auth.ts'
 import type { Db } from '../../db/client.ts'
 import { arenas, openingHours } from '../../db/schema.ts'
 import {
@@ -12,7 +12,6 @@ import {
   startTimeSchema,
   weekdaySchema,
 } from '../../weekly.ts'
-import { assertArenaExists } from '../courts/routes.ts'
 
 const paramsSchema = z.object({ arenaId: z.coerce.number().int().positive() })
 
@@ -41,7 +40,7 @@ export async function openingHoursRoutes(instance: FastifyInstance, { db }: { db
     },
     async (request) => {
       const { arenaId } = request.params
-      await assertArenaExists(db, arenaId)
+      await assertArenaVisible(db, request, arenaId)
       return listOpeningHours(db, arenaId)
     },
   )
